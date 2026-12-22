@@ -41,9 +41,9 @@ def event(**kw): print(json.dumps(kw),flush=True)
 model=sys.argv[sys.argv.index("--model")+1]
 effort=sys.argv[sys.argv.index("--effort")+1]
 assert model in ("test-opus","test-fable")
-assert effort in ("xhigh","max") and "--fallback-model" not in sys.argv
+assert effort in ("low","medium","high","xhigh","max") and "--fallback-model" not in sys.argv
 assert os.getenv("CLAUDE_CODE_MAX_RETRIES") == "0"
-if msg=="check review": assert "180 words" in sys.argv[sys.argv.index("--system-prompt")+1]
+if msg=="check review": assert "100 words" in sys.argv[sys.argv.index("--system-prompt")+1]
 event(type="system",subtype="init",model=model if msg!="bad init" else "other",tools=[],mcp_servers=[],apiKeySource="none")
 if msg == "wait now":
     time.sleep(20)
@@ -59,7 +59,7 @@ event(type="rate_limit_event",rate_limit_info={"status":"allowed_warning","utili
 if msg!="missing model":
     event(type="assistant",message={"model":model if msg!="bad model" else "other"})
 event(type="result",subtype="success",is_error=False,result=msg if msg!="long" else "a"*3100,
-      modelUsage={model if msg!="bad usage" else "other":{}},effort="low" if msg=="low" else None if msg=="unknown" else effort)
+      modelUsage={model if msg!="bad usage" else "other":{}},effort="max" if msg=="mismatch" else None if msg=="unknown" else effort)
 """
 
 
@@ -80,6 +80,7 @@ class RelayTests(unittest.TestCase):
             CLAUDE=fake,
             MODELS={"opus": "test-opus", "fable": "test-fable"},
             FOCUS={
+                "assist": "opus",
                 "design": "opus",
                 "logic": "opus",
                 "hard_proof": "fable",
@@ -179,7 +180,7 @@ class RelayTests(unittest.TestCase):
         out = r.run("review_claude", {"prompt": "Check a Blender head turn", "focus": "design"})
         self.assertEqual(out["skill_sections"], ["core", "checks"])
         self.assertIn("120 degrees", system.read_text())
-        self.assertIn("180 words", system.read_text())
+        self.assertIn("100 words", system.read_text())
         rep = r.dispatch(
             "tools/call",
             {
@@ -333,6 +334,24 @@ class RelayTests(unittest.TestCase):
         self.assertTrue(r.dispatch("tools/call", {"name": "setup", "arguments": {}})["isError"])
 
     def test_auto_routing(self):
+        response = r.dispatch(
+            "tools/call", {"name": "review_claude", "arguments": {"prompt": "check review"}}
+        )
+        self.assertFalse(response["isError"])
+        answer = json.loads(response["content"][0]["text"])
+        self.assertEqual(
+            (answer["claude_text"], answer["model"], answer["effort_requested"]),
+            ("check review", "test-opus", "low"),
+        )
+        self.assertEqual(self.calls.read_text(), "a")
+        for tool in r.TOOLS[1:]:
+            schema = tool["inputSchema"]
+            if tool["name"] == "review_claude":
+                self.assertEqual(schema["required"], ["prompt"])
+            self.assertEqual(
+                schema["properties"]["effort"]["default"],
+                "medium" if tool["name"] == "create_with_claude" else "low",
+            )
         for focus, name in (
             ("design", "opus"),
             ("logic", "opus"),
@@ -342,7 +361,7 @@ class RelayTests(unittest.TestCase):
             res = r.run("review_claude", {"prompt": "check review", "focus": focus})
             self.assertEqual(
                 (res["model"], res["effort_requested"], res["effort_reported"]),
-                (r.MODELS[name], "xhigh", "xhigh"),
+                (r.MODELS[name], "low", "low"),
             )
         for tool, extras in (("ask_claude", {}), ("review_claude", {"focus": "logic"})):
             res = r.run(tool, {"prompt": "Test", "effort": "max", "model": "fable", **extras})
@@ -351,8 +370,8 @@ class RelayTests(unittest.TestCase):
     def test_declines_before_delivery(self):
         for opt in (
             {"model": "sonnet"},
-            {"effort": "high"},
-            {"effort": "medium"},
+            {"effort": "unknown"},
+            {"effort": None},
             {"effort": "MAX"},
             {"effort": []},
             {"model": None},
@@ -383,7 +402,7 @@ class RelayTests(unittest.TestCase):
         self.assertFalse(self.calls.exists())
 
     def test_model_and_effort_must_match(self):
-        for msg in ("bad model", "bad init", "bad usage", "missing model", "low"):
+        for msg in ("bad model", "bad init", "bad usage", "missing model", "mismatch"):
             with self.assertRaises(r.Stop):
                 r.run("ask_claude", {"prompt": msg})
         self.assertEqual(self.calls.read_text(), "aaaaa")
@@ -440,7 +459,7 @@ class RelayTests(unittest.TestCase):
             {"prompt": "read /Users/example/private"},
             {"prompt": "email a@example.org"},
             {"prompt": "a " * 2001},
-            {"effort": "medium"},
+            {"effort": "invalid"},
             {"seconds": 181},
         ):
             with self.assertRaises(r.Stop):
@@ -459,7 +478,7 @@ class RelayTests(unittest.TestCase):
             self.assertTrue(saved.is_relative_to(prod.DEST))
             self.assertNotIn("claude_text", res)
             self.assertFalse(saved.stat().st_mode & 0o111)
-            self.assertEqual(res["effort_requested"], "xhigh")
+            self.assertEqual(res["effort_requested"], "medium")
             if kind == "data":
                 self.assertEqual(json.loads(saved.read_text()), json.loads(msg))
             else:

@@ -15,6 +15,11 @@ RULES = {
     "research": ("local", {}, "Check current primary sources directly."),
     "test": ("local", {}, "Run the decisive local test before seeking an opinion."),
     "status": ("claude_status", {}, "Check eligibility only when you need account status."),
+    "assist": (
+        "review_claude",
+        {},
+        "Ask one useful independent question. Check the inline answer.",
+    ),
     "draft": (
         "create_with_claude",
         {"kind": "writing"},
@@ -97,14 +102,14 @@ def plan(
     if not public:
         return result("local", "Only use self-contained public or invented material.")
     if origin == "claude":
-        if approved and task in ("logic", "automation", "decision", "consult", "code"):
+        if auto and task in ("assist", "logic", "automation", "decision", "code"):
+            return result("ask_codex", "Send one short question. Verify the inline answer locally.")
+        if approved and task in ("consult", "assist", "logic", "automation", "decision", "code"):
             return result(
                 "ask-codex --send-public",
                 "Use one explicitly requested check. Validate the answer locally.",
             )
-        return result(
-            "local", "Keep ownership in Claude. Ask Codex for text only on explicit request."
-        )
+        return result("local", "Keep ownership in Claude. No automatic route for this case.")
     if task == "consult":
         if not approved:
             return result("local", "Direct Claude consultation needs an explicit request.")

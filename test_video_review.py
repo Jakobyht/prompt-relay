@@ -152,6 +152,9 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(call.call_count, 1)
             cmd = call.call_args[0][0]
             self.assertIn("--no-subagents", cmd)
+            self.assertIn("project_doc_max_bytes=0", cmd)
+            self.assertIn("skills.include_instructions=false", cmd)
+            self.assertIn('model_reasoning_effort="medium"', cmd)
             self.assertIn("read-only", cmd)
             self.assertNotIn(str(self.video), " ".join(cmd))
             self.assertNotIn("OPENAI_API_KEY", call.call_args.kwargs["env"])

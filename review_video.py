@@ -432,8 +432,21 @@ def send(root, info, focus, dest, cut):
     dest.mkdir(mode=0o700, parents=False, exist_ok=False)
     save(dest / "request.json", receipt)
     with tempfile.TemporaryDirectory(prefix="relay-view-") as empty:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "ask_codex", Path(__file__).resolve().with_name("ask_codex.py")
+        )
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
         p = sp.run(
-            cli(root), env=CLEAN, cwd=empty, input=body, text=True, capture_output=True, timeout=620
+            worker.worker_command(cli(root), empty),
+            env=CLEAN,
+            cwd=empty,
+            input=body,
+            text=True,
+            capture_output=True,
+            timeout=620,
         )
     served = [w["index"] for w in info["windows"] if (root / f"served-{w['index']}").exists()]
     receipt["windows_requested"] = served

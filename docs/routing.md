@@ -11,6 +11,12 @@ The host decides whether to delegate. A new chat can read the short operating in
 
 Use `prompt-relay plan --help` for the full list of cases. `--public` describes the brief. `--approved` records your judgment for this decision only. Neither flag sends anything.
 
+## One question in either direction
+
+Use `review_claude` from Codex or `ask_codex` from Claude Code with just `{"prompt":"Invent a minimal test for a counter that increments twice on a single rising edge."}`. Both accept up to 1,600 characters for a short request. The tool returns `claude_text` or `codex_text` in the same call. Read `truncated` before relying on completeness. Both ask for at most 100 words and cap the returned answer at 1,800 characters.
+
+For example, the caller can hold the clock high for two samples after a single rising edge. The expected count stays at one. Use the other assistant's idea to run that test yourself. No second call is needed. Skip this handoff when you already know the decisive test.
+
 ## Codex asks Claude
 
 The following are example MCP arguments. The real model tools consume subscription capacity. Ask for the smallest independent unit that would change the result.
@@ -41,14 +47,16 @@ Use `create_with_claude` with `kind=video` for 6 to 180 seconds of motion graphi
 
 ## Claude Code asks Codex
 
-These examples use the local executable, normally `~/.local/bin/prompt-relay`. Text consultation requires an explicit request. First check readiness without prompting a model.
+For short questions, use the [registered tool](setup.md#connect-claude-code-to-codex) above. The relay checks login and flags during the same call. Do not separately preflight each question. If the tool is off or fails, continue locally.
+
+For manual diagnostics, these commands use the local executable, normally `~/.local/bin/prompt-relay`. They check readiness without prompting a model.
 
 ```sh
 prompt-relay ask-codex --check
 prompt-relay review-video --check
 ```
 
-Once authorized, send a standalone text question on stdin. The answer comes back to the same terminal.
+For a separate explicit request, send a standalone text question on stdin. The answer comes back to the same terminal.
 
 ```sh
 printf '%s\n' 'Invent a failing test for a queue that marks completion only after a restart.' |

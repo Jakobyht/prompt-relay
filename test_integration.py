@@ -25,6 +25,7 @@ def module(name):
 installer = module("install")
 routes = module("plan")
 ask = module("ask_codex")
+relay = module("relay")
 
 
 class RoutingTests(unittest.TestCase):
@@ -48,7 +49,7 @@ class RoutingTests(unittest.TestCase):
         for task in ("logic", "automation", "decision"):
             self.assertEqual(routes.plan(task, public=True)["action"], "review_claude")
 
-    def test_direct_and_reverse_require_an_explicit_request(self):
+    def test_direct_consultations_require_an_explicit_request(self):
         for origin, action in (("codex", "ask_claude"), ("claude", "ask-codex --send-public")):
             self.assertEqual(routes.plan("consult", origin=origin, public=True)["action"], "local")
             self.assertEqual(
@@ -62,10 +63,25 @@ class RoutingTests(unittest.TestCase):
             routes.plan("preview", origin="claude", approved=True)["action"], "review-video --send"
         )
         self.assertEqual(
-            routes.plan("automation", origin="claude", approved=True, public=True)["action"],
+            routes.plan("automation", origin="claude", auto=False, approved=True, public=True)[
+                "action"
+            ],
             "ask-codex --send-public",
         )
         self.assertEqual(routes.plan("preview", approved=True)["action"], "local")
+
+    def test_low_effort_auto_routes(self):
+        for origin, action in (("claude", "ask_codex"), ("codex", "review_claude")):
+            for task in ("assist", "logic", "automation", "decision"):
+                plan = routes.plan(task, origin=origin, public=True)
+                self.assertEqual(plan["action"], action)
+                self.assertFalse(plan["sent"])
+                for args in (
+                    {},
+                    {"public": True, "auto": False},
+                    {"public": True, "decisive_test": True},
+                ):
+                    self.assertEqual(routes.plan(task, origin=origin, **args)["action"], "local")
 
     def test_local_and_manual_boundaries(self):
         for task in routes.TASKS:
@@ -99,6 +115,132 @@ class RoutingTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "nested"):
                 ask.run()
             call.assert_not_called()
+
+
+class ReverseTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        m = patch.multiple(relay, ROOT=base / "config", APP=base / "app")
+        m.start()
+        self.addCleanup(m.stop)
+        relay.directories()
+        module_patch = patch.object(relay, "local_module", return_value=ask)
+        module_patch.start()
+        self.addCleanup(module_patch.stop)
+
+    def call(self, args, name="ask_codex"):
+        return relay.dispatch("tools/call", {"name": name, "arguments": args}, reverse=True)
+
+    def test_one_inline_answer(self):
+        def fake(args, **opts):
+            if "login" in args:
+                reply = "Logged in using ChatGPT"
+            elif "--help" in args:
+                reply = " ".join(ask.FLAGS + ["--disable"])
+            elif "features" in args:
+                reply = "\n".join(f"{f} false" for f in ask.OFF)
+            else:
+                self.assertIn('model_reasoning_effort="low"', args)
+                self.assertIn("--no-subagents", args)
+                self.assertIn("--ephemeral", args)
+                self.assertIn("read-only", args)
+                self.assertNotIn("Synthetic question", args)
+                self.assertEqual(opts["input"], "Synthetic question")
+                self.assertEqual((Path(opts["cwd"]) / "task.md").read_text(), ask.INSTRUCTION)
+                self.assertIn("project_doc_max_bytes=0", args)
+                self.assertIn("skills.include_instructions=false", args)
+                if sys.platform == "darwin":
+                    self.assertIn(ask.PROFILE, args)
+                self.assertEqual(set(opts["env"]), {"HOME", "PATH", "LANG"})
+                reply = "Answer " + "x" * 2000
+            return subprocess.CompletedProcess(args, 0, reply, "hidden diagnostic")
+
+        with (
+            patch.object(ask.sp, "run", side_effect=fake) as run,
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            result = self.call({"prompt": "Synthetic question"})
+        self.assertFalse(result["isError"])
+        data = json.loads(result["content"][0]["text"])
+        self.assertTrue(data["codex_text"].startswith("Answer "))
+        self.assertTrue(data["truncated"])
+        self.assertEqual(len(data["codex_text"]), relay.MAX_ADVICE)
+        self.assertEqual(data["effort_requested"], "low")
+        self.assertEqual(sum("input" in c.kwargs for c in run.call_args_list), 1)
+
+    def test_reverse_scope_filters_and_cached_calls(self):
+        names = [entry["name"] for entry in relay.dispatch("tools/list", {}, reverse=True)["tools"]]
+        self.assertEqual(names, ["ask_codex"])
+        with patch.object(ask.sp, "run") as run:
+            for args in (
+                {},
+                {"prompt": "invented", "effort": "max"},
+                {"prompt": None},
+                *(
+                    {"prompt": p}
+                    for p in (
+                        "",
+                        "user@example.invalid",
+                        "read /tmp/private",
+                        "x " * 801,
+                        "token: placeholder",
+                    )
+                ),
+            ):
+                self.assertTrue(self.call(args)["isError"])
+            self.assertTrue(self.call({"prompt": "hello"}, "review_claude")["isError"])
+            with patch.dict(os.environ, CODEX_THREAD_ID="nested"):
+                self.assertIn("nested", self.call({"prompt": "hello"})["content"][0]["text"])
+            (relay.ROOT / "manual-only").touch()
+            self.assertEqual(relay.dispatch("tools/list", {}, reverse=True)["tools"], [])
+            self.assertIn("off", self.call({"prompt": "hello"})["content"][0]["text"])
+            run.assert_not_called()
+
+    def test_no_retry_or_diagnostics_on_timeout(self):
+        with patch.object(
+            ask, "query", side_effect=subprocess.TimeoutExpired("sensitive", 1)
+        ) as send:
+            failure = self.call({"prompt": "one question"})
+        send.assert_called_once()
+        self.assertTrue(failure["isError"])
+        self.assertIn("No retry", str(failure))
+        self.assertNotIn("sensitive", str(failure))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS worker profile")
+    def test_worker_excludes_only_its_own_access_to_global_instructions(self):
+        home = relay.ROOT
+        cfg = home / ".codex"
+        cfg.mkdir()
+        files = [
+            cfg / "AGENTS.md",
+            cfg / "AGENTS.override.md",
+            cfg / "skills" / "sample",
+            cfg / "memories" / "sample",
+            home / ".agents" / "skills" / "sample",
+        ]
+        for path in files:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic")
+        probe = """import sys, pathlib
+for p in sys.argv[1:6]:
+    try:
+        pathlib.Path(p).read_text()
+    except PermissionError:
+        continue
+    raise SystemExit("global file was visible")
+print(pathlib.Path("task.md").read_text())
+"""
+        with patch.object(Path, "home", return_value=home):
+            cmd = ask.worker_command(
+                [sys.executable, "-IS", "-B", "-c", probe, *map(str, files), "-"],
+                home,
+                text_only=True,
+            )
+        out = subprocess.check_output(cmd, cwd=home, text=True, timeout=10)
+        self.assertEqual(out.strip(), ask.INSTRUCTION)
+        self.assertTrue(all(path.read_text() == "synthetic" for path in files))
 
 
 class InstallTests(unittest.TestCase):
@@ -165,6 +307,10 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(
             eligible["ask_claude"]["inputSchema"]["properties"]["model"]["enum"], ["opus"]
         )
+        reverse = subprocess.check_output([cli, "serve-codex"], input=batch, text=True, timeout=12)
+        hello, tools = [json.loads(row)["result"] for row in reverse.splitlines()]
+        self.assertEqual(hello["serverInfo"]["name"], "prompt-relay-codex")
+        self.assertNotIn("review_claude", str(tools))
 
     def test_intermediate_profile_directories_do_not_depend_on_umask(self):
         previous = os.umask(0o022)

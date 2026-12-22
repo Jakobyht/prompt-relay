@@ -6,6 +6,16 @@ Prompt Relay connects **Codex and Claude Code** on one Mac. Give the other assis
 
 For example, Codex can ask Claude for a Blender shot plan, then build and check the scene locally. In the other direction, Claude can send an authorized cut to Codex for timed picture and sound notes before making the next edit.
 
+## A short round trip
+
+Codex calls `review_claude`. Claude Code calls `ask_codex`. Both accept the same single argument.
+
+```json
+{"prompt":"Invent one counterexample to the claim that a timed-out job is safe to repeat."}
+```
+
+The host selects one useful question, receives the answer in the same tool call, verifies it and continues. Both routes request low effort and at most 100 words. There is no separate inbox, polling step or chain of agents. Larger drafts and media reviews use medium effort by default. Keep private work local. [Connect both hosts](docs/setup.md#connect-claude-code-to-codex) and choose approvals for your account.
+
 ## Try a decision offline
 
 These commands read no prompts, send nothing and require no account or API key. Run them in a checkout with Python 3.11 or newer.
@@ -37,9 +47,9 @@ The second keeps the test local. The third recommends a review of the approved c
 | Large, self-contained task using public or invented material | `create_with_claude` | Draft, standalone code, analysis or JSON against acceptance criteria |
 | 3D prop, garment, lighting or animation | `create_with_claude` with `kind=data` and `skill=cinematic-blender` | Build and inspect the Blender shot locally |
 | Short 2D motion graphic | `create_with_claude` with `kind=video` | Storyboard, rendered MP4, subtitles and audio |
-| Pivotal assumption still in doubt | `review_claude` | Reproduce or refute the strongest objection |
+| Codex needs a short independent answer | `review_claude` | Check the answer or reproduce the counterexample |
 | Explicit request to ask Claude | `ask_claude` | Check its answer independently |
-| Claude needs an explicitly requested Codex check | `ask-codex --send-public` | Verify the proposed counterexample or test |
+| Claude needs a short independent answer | `ask_codex` | Verify the proposed counterexample or test |
 | Claude has an authorized video preview | `review-video --send` | Compare timed evidence to that exact cut, revise and recheck |
 
 See [worked examples](docs/routing.md) and the short instructions for [Codex](agents/AGENTS.md) and [Claude Code](agents/CLAUDE.md).
@@ -70,6 +80,8 @@ python3 -IS -B install.py --opus-model "$OPUS_ID" --register --agents --apply
 ```
 
 The status command checks configured logins without prompting a model. One profile is sufficient. The optional `b` and `c` slots are for other eligible personal subscriptions you control. The desktop app can keep its own sign-in. [Setup, limits and removal](docs/setup.md) covers individual flags, approval prompts and upgrades.
+
+5. To give Claude Code the reverse tool, follow [Connect Claude Code to Codex](docs/setup.md#connect-claude-code-to-codex). This registration is separate from the Codex setup above.
 
 ## What leaves the Mac
 
