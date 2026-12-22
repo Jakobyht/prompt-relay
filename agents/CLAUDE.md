@@ -1,0 +1,3 @@
+## When to use Prompt Relay
+
+Own the work and edits. For an authorized preview, use `~/.local/bin/prompt-relay review-video --send CUT --out NEW_FOLDER` with one concrete timing or continuity question on stdin. Check the returned times against that cut, revise and recheck. For an explicit request to consult Codex about logic, code or automation, use `~/.local/bin/prompt-relay ask-codex --send-public` with one public or invented question on stdin. Verify locally. Keep quick or private work here. Respect opt-outs. No secrets, nested calls, automatic retries or paid fallback. If unsure, run `~/.local/bin/prompt-relay plan --help` offline.

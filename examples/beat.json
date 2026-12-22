@@ -1,0 +1,9 @@
+{
+  "settings": {"kind":"video","seconds":6,"format":"landscape","audio":"tones"},
+  "series":"Listening lab",
+  "palette":"ocean",
+  "scenes":[
+    {"title":"One tone","caption":"Listen to a steady note.","visual":"wave","values":[220],"labels":[],"weight":1},
+    {"title":"Two tones","caption":"A second tone adds two beats per second.","visual":"wave","values":[220,222],"labels":[],"weight":1}
+  ]
+}

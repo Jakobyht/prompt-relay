@@ -1,0 +1,29 @@
+name: Test
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install media tools for synthetic tests
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe
+          then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Test with fake accounts and generated media
+        run: |
+          python3 -IS -B test_relay.py
+          python3 -IS -B test_integration.py
+          python3 -IS -B test_video_review.py
+          python3 -IS -B relay.py plan blender --public

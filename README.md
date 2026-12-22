@@ -1,0 +1,96 @@
+# Prompt Relay
+
+[![Tests](https://github.com/Jakobyht/prompt-relay/actions/workflows/test.yml/badge.svg)](https://github.com/Jakobyht/prompt-relay/actions/workflows/test.yml) · [MIT](LICENSE) · macOS · Python 3.11+
+
+Prompt Relay connects **Codex and Claude Code** on one Mac. Give the other assistant one bounded job, get the result back, and keep the original assistant responsible for the final work.
+
+For example, Codex can ask Claude for a Blender shot plan, then build and check the scene locally. In the other direction, Claude can send an authorized cut to Codex for timed picture and sound notes before making the next edit.
+
+## Try a decision offline
+
+These commands read no prompts, send nothing and require no account or API key. Run them in a checkout with Python 3.11 or newer.
+
+```sh
+python3 -IS -B relay.py plan blender --public
+python3 -IS -B relay.py plan automation --public --decisive-test
+python3 -IS -B relay.py plan preview --from claude --approved
+```
+
+The first command returns a plan like this.
+
+```json
+{
+  "action": "create_with_claude",
+  "arguments": {"kind": "data", "skill": "cinematic-blender"},
+  "reason": "Ask for a shot plan or dimensions. Model, render and inspect locally.",
+  "sent": false
+}
+```
+
+The second keeps the test local. The third recommends a review of the approved cut. The planner uses the facts you supply. It cannot grant consent, classify arbitrary confidential text or guarantee that a model will delegate.
+
+## Choosing the right route
+
+| Situation | Route | What the original agent checks |
+| --- | --- | --- |
+| Small edit, private context, current research, or a decisive local test | Stay local | The original sources, files or tests |
+| Large, self-contained task using public or invented material | `create_with_claude` | Draft, standalone code, analysis or JSON against acceptance criteria |
+| 3D prop, garment, lighting or animation | `create_with_claude` with `kind=data` and `skill=cinematic-blender` | Build and inspect the Blender shot locally |
+| Short 2D motion graphic | `create_with_claude` with `kind=video` | Storyboard, rendered MP4, subtitles and audio |
+| Pivotal assumption still in doubt | `review_claude` | Reproduce or refute the strongest objection |
+| Explicit request to ask Claude | `ask_claude` | Check its answer independently |
+| Claude needs an explicitly requested Codex check | `ask-codex --send-public` | Verify the proposed counterexample or test |
+| Claude has an authorized video preview | `review-video --send` | Compare timed evidence to that exact cut, revise and recheck |
+
+See [worked examples](docs/routing.md) and the short instructions for [Codex](agents/AGENTS.md) and [Claude Code](agents/CLAUDE.md).
+
+## Install on macOS
+
+Use your own trusted native [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) and a compatible personal subscription. The optional reverse routes require the [Codex CLI](https://developers.openai.com/codex/cli/) signed in with ChatGPT. Install only where your account and organization rules permit these uses. Model calls consume quota and can incur costs. Verify billing and disable extra usage before connecting.
+
+1. Clone the repository and inspect `install.py`. Use a user-controlled Python 3.11+ interpreter. For video, install FFmpeg with FFprobe and a Python environment containing Pillow. The 2D renderer uses macOS fonts and optionally the system voice.
+2. Choose the exact Opus model ID your Claude CLI and account support. The relay checks the responding ID. An alias that resolves to a different ID will fail verification. The installer checks required flags and pins the local executable. It never downloads another CLI.
+3. Preview the changes, then apply them. `--register` adds the Codex MCP server. `--agents` adds short, marked instruction blocks for Codex and Claude Code. Omit either option if you manage that part yourself.
+
+```sh
+git clone https://github.com/Jakobyht/prompt-relay.git
+cd prompt-relay
+printf 'Exact Opus model ID for your account  '
+read -r OPUS_ID
+python3 -IS -B install.py --opus-model "$OPUS_ID" --register --agents
+python3 -IS -B install.py --opus-model "$OPUS_ID" --register --agents --apply
+```
+
+4. Connect one profile interactively. Sign in through the vendor’s browser flow. Keep login codes and credentials out of chats. Then open a fresh Codex or Claude Code session.
+
+```sh
+~/.local/bin/prompt-relay setup a
+~/.local/bin/prompt-relay status
+~/.local/bin/prompt-relay plan --help
+```
+
+The status command checks configured logins without prompting a model. One profile is sufficient. The optional `b` and `c` slots are for other eligible personal subscriptions you control. The desktop app can keep its own sign-in. [Setup, limits and removal](docs/setup.md) covers individual flags, approval prompts and upgrades.
+
+## What leaves the Mac
+
+A Claude text request sends the approved brief and fixed task guidance to Anthropic. A restricted worker gets no built-in tools, project attachments, conversation history or additional MCP servers. The Blender option adds selected sections of [reviewed notes](relay.md). Model-generated code is saved as text. Inspect it before using it.
+
+An authorized Codex text check sends its brief to OpenAI. An authorized video review sends the question, sampled frames and audio from the selected interval. Use `review-video --prepare` for a local preview. The editor keeps ownership of the source. Never upload private recordings, account state or logs as examples.
+
+The router checks identity and reported usage limits, and stops on uncertain delivery. Reports can be stale or missing. No automatic retry follows a failed send. See [the data boundary and limitations](SECURITY.md).
+
+## Development
+
+Run the offline suites from the checkout. The media suite requires FFmpeg and FFprobe. The fixtures use synthetic profiles, a fake CLI and generated colour frames and tones.
+
+```sh
+python3 -IS -B test_relay.py
+python3 -IS -B test_integration.py
+python3 -IS -B test_video_review.py
+```
+
+The [six-second example](examples/beat.json) can be rendered with `~/.local/bin/prompt-relay render examples/beat.json` on a configured Mac. See [contributing](CONTRIBUTING.md) for what each test proves.
+
+## License
+
+[MIT](LICENSE). The repository contains the relay source and its tests. Claude Code, Codex, Blender, FFmpeg and their services remain separate dependencies.
