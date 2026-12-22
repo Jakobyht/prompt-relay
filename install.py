@@ -122,8 +122,18 @@ def current(path):
     return path.read_bytes()
 
 
+def private_mkdir(path):
+    """Create each missing directory privately, including intermediate profile folders."""
+    missing = []
+    while not path.exists():
+        missing.append(path)
+        path = path.parent
+    for folder in reversed(missing):
+        folder.mkdir(mode=0o700)
+
+
 def atomic(path, body, mode):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_mkdir(path.parent)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         tmp.write(body)
         tmp.flush()
@@ -188,7 +198,7 @@ def install(home, runtime, *, register=False, agents=False, update=False, apply=
 
     if not apply or not changes:
         return [c[0] for c in changes]
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_mkdir(root)
     fd = os.open(root / "request.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

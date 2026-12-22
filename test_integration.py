@@ -166,6 +166,18 @@ class InstallTests(unittest.TestCase):
             eligible["ask_claude"]["inputSchema"]["properties"]["model"]["enum"], ["opus"]
         )
 
+    def test_intermediate_profile_directories_do_not_depend_on_umask(self):
+        previous = os.umask(0o022)
+        try:
+            self.install(apply=True)
+            self.assertEqual(self.install(apply=True), [])
+        finally:
+            os.umask(previous)
+        for slot in "abc":
+            base = self.home / ".config/prompt-relay" / slot
+            for path in (base, base / "skills", base / "skills/cinematic-blender"):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+
     def test_preserve_existing_config_and_approvals(self):
         self.install(apply=True)
         value = self.conf.read_text().replace(
