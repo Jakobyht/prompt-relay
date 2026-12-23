@@ -17,6 +17,47 @@ Use `review_claude` from Codex or `ask_codex` from Claude Code with just `{"prom
 
 For example, the caller can hold the clock high for two samples after a single rising edge. The expected count stays at one. Use the other assistant's idea to run that test yourself. No second call is needed. Skip this handoff when you already know the decisive test.
 
+## Saved conversations
+
+Choose the receiving assistant first. Use `review_claude` or `create_with_claude` for Claude Code and `ask_codex` for Codex. The same optional arguments work on all three.
+
+| What the next turn needs | What to send |
+| --- | --- |
+| An independent check | Just `prompt` and any required task arguments. This is the default. |
+| A new line of work that will have follow-ups | Add `new_chat` and a short public `context` describing its purpose. The initial question starts the session. |
+| The reasoning or code from a particular earlier exchange | Add `chat` with the exact existing name. The receiving CLI restores its own context. |
+| A choice between earlier conversations | Call `list_chats` with no arguments. Match the public purpose and a `ready` state. Stay local if ambiguous. |
+
+Use a lowercase letter followed by up to 47 lowercase letters, digits or hyphens. The context is optional and has a 160 character limit. A new name must be unused on that side. A name in one direction does not share context with the same name in the other direction. No need to choose an account or model. Named Claude requests use the configured Opus model and stay on the original verified account. Codex uses the configured Codex CLI model. Reviews stay short even in saved sessions.
+
+For example, Claude Code could send `{"new_chat":"retry","context":"Synthetic queue worker","prompt":"Consider this pseudocode. send(job) then mark_done(job). Which failure matters?"}` to `ask_codex`. Later, `{"chat":"retry","prompt":"How does the answer change if the recipient deduplicates by job ID?"}` goes back to the same Codex thread. The answer includes `chat` and `turn`, the count of completed relay exchanges. A separate code review can start its own name.
+
+### Local controls
+
+These are equivalent manual operations. New and follow-up turns use the subscription and require automatic mode. A delegated worker cannot start another delegation. Run Codex-bound examples from a normal terminal outside a Codex session.
+
+```sh
+printf '%s\n' 'Give one test for a rising-edge register.' |
+  prompt-relay chat new codex register --context 'Four-bit register'
+printf '%s\n' 'Give the expected output for that test.' |
+  prompt-relay chat send codex register
+prompt-relay chat list codex
+prompt-relay chat open codex register
+```
+
+Replace `codex` with `claude` to target Claude Code. The send operations create or resume native CLI sessions without moving your desktop focus. `open` is a separate local action. It requests the Codex thread through the Mac's `codex://` handler or resumes the original Claude Code profile interactively in a terminal. The relay never opens a browser chat or requires Claude Desktop.
+
+### Bringing in an existing chat
+
+Only link a finished, idle native session whose **entire history** you are comfortable disclosing to the calling assistant. Linking enrolls the session for future automatic calls from that host. Anyone with access to that host could request earlier details. Do not link private or active work. Verify the exact session UUID locally and substitute it for `SESSION_UUID` below. These commands require a local terminal and are absent from MCP.
+
+```sh
+prompt-relay chat link codex queue SESSION_UUID --public --context 'Invented queue example'
+prompt-relay chat link claude lamps SESSION_UUID --public --profile a --context 'Fictional lamp study'
+```
+
+The Codex session must have a current, unarchived entry in the local CLI index. Claude sessions must exist under the selected relay profile. There is no global title search or most-recent fallback. A missing, archived, edited or ambiguous target stops the call. After outside edits, review the entire chat and run `prompt-relay chat refresh codex queue --public` to approve its new contents. A pending turn cannot be refreshed. Check the original session for the outcome before doing anything else. `prompt-relay chat forget codex queue` removes the routing entry and leaves the native conversation intact. Avoid reusing a retired name for a different topic.
+
 ## Codex asks Claude
 
 The following are example MCP arguments. The real model tools consume subscription capacity. Ask for the smallest independent unit that would change the result.

@@ -8,6 +8,7 @@
 .local/
 runtime.json
 routing.json
+chats.json
 request.lock
 candidate/
 manual-only

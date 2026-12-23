@@ -31,13 +31,30 @@ system = sys.argv[sys.argv.index("--system-prompt")+1]
 assert "Codex" in system and "Never delegate." in system
 assert sys.argv[sys.argv.index("--max-turns")+1]=="1"
 assert str(cfg) not in system and "ask-astra" not in system
-assert {"--strict-mcp-config","--safe-mode","--restricted","--disable-slash-commands","--no-session-persistence","--no-chrome"} <= set(sys.argv)
+assert {"--strict-mcp-config","--safe-mode","--restricted","--disable-slash-commands","--no-chrome"} <= set(sys.argv)
 msg=json.loads(sys.stdin.buffer.read())["message"]["content"][0]["text"]
 assert msg not in sys.argv
+session=None
+if "--session-id" in sys.argv or "--resume" in sys.argv:
+    assert "--no-session-persistence" not in sys.argv and "--continue" not in sys.argv
+    directory=cfg/"projects"/"fake"
+    directory.mkdir(parents=True,exist_ok=True)
+    if "--resume" in sys.argv:
+        path=Path(sys.argv[sys.argv.index("--resume")+1])
+        assert path.parent==directory and path.is_file()
+    else:
+        path=directory/(sys.argv[sys.argv.index("--session-id")+1]+".jsonl")
+        assert not path.exists()
+    session=path.stem
+    with path.open("a") as out:out.write(msg+"\n")
+    if msg=="mismatched-id":session="other"
+    msg=path.read_text().strip()
+else:
+    assert "--no-session-persistence" in sys.argv
 if (cfg.parent/"inspect-synthetic").exists():
     (cfg.parent/"received-system").write_text(system)
 with (cfg.parent/"calls").open("a") as f: f.write(cfg.name)
-def event(**kw): print(json.dumps(kw),flush=True)
+def event(**kw): print(json.dumps(dict(session_id=session,**kw)),flush=True)
 model=sys.argv[sys.argv.index("--model")+1]
 effort=sys.argv[sys.argv.index("--effort")+1]
 assert model in ("test-opus","test-fable")
@@ -110,6 +127,74 @@ class RelayTests(unittest.TestCase):
         )
         (r.ROOT / k / "synthetic.json").write_text(json.dumps({**info, **updates}))
 
+    def test_saved_chat_returns_only_matching_context(self):
+        first = r.run(
+            "review_claude",
+            {"new_chat": "lamp", "context": "Light direction", "prompt": "First observation"},
+        )
+        self.assertEqual(
+            (first["chat"], first["turn"], first["effort_requested"]), ("lamp", 1, "low")
+        )
+        self.assertIn("Light direction", first["claude_text"])
+        self.assertNotIn("First observation", (r.ROOT / "chats.json").read_text())
+        self.assertEqual((r.ROOT / "chats.json").stat().st_mode & 0o777, 0o600)
+        # A different profile would win automatic selection now.
+        data = r.state()
+        data["b"]["last"] = time.time() + 500
+        data["b"]["windows"] = dict(data["a"].get("windows", {}))
+        r.save(data)
+        first2 = r.run("review_claude", {"chat": "lamp", "prompt": "Second observation"})
+        self.assertEqual((first2["turn"], first2["profile"]), (2, first["profile"]))
+        self.assertIn("First observation", first2["claude_text"])
+        isolated = r.run("review_claude", {"new_chat": "plant", "prompt": "Independent"})
+        self.assertEqual(isolated["claude_text"], "Independent")
+        listing = r.dispatch("tools/call", {"name": "list_chats"})
+        self.assertIn("Light direction", str(listing))
+        self.assertNotIn("observation", str(listing))
+        self.assertNotIn(
+            "lamp", str(r.dispatch("tools/call", {"name": "list_chats"}, reverse=True))
+        )
+        self.assertEqual(r.run("review_claude", {"prompt": "One off"})["claude_text"], "One off")
+
+    def test_no_fallback_to_another_chat_or_profile(self):
+        r.run("review_claude", {"new_chat": "one", "prompt": "First"})
+        for fields in (
+            {"new_chat": "one"},
+            {"chat": "two"},
+            {"chat": "one", "new_chat": "two"},
+            {"chat": "one", "context": "switch"},
+            {"new_chat": "bad/path"},
+            {"context": "missing"},
+            {"new_chat": "two", "context": "url https://example.org"},
+            {"new_chat": "two", "model": "fable"},
+            {"new_chat": "two", "context": "line\nbreak"},
+        ):
+            with self.assertRaises(r.Stop):
+                r.run("review_claude", {"prompt": "Check", **fields})
+        data = r.state()
+        data["a"]["id"] = data["b"]["id"]
+        r.save(data)
+        with self.assertRaisesRegex(r.Stop, "original Claude profile"):
+            r.run("review_claude", {"chat": "one", "prompt": "Check"})
+        self.assertEqual(self.calls.read_text(), "a")
+
+    def test_uncertain_session_never_replays(self):
+        with self.assertRaisesRegex(r.Stop, "unknown chat"):
+            r.run("review_claude", {"new_chat": "bad", "prompt": "mismatched-id"})
+        with self.assertRaisesRegex(r.Stop, "uncertain"):
+            r.run("review_claude", {"chat": "bad", "prompt": "Check"})
+        self.assertEqual(self.calls.read_text(), "a")
+        self.assertEqual(r.book("claude").summary()["chats"][0]["state"], "pending")
+
+    def test_saved_production_can_receive_followup(self):
+        self.build_context()
+        result = r.run(
+            "create_with_claude", {"kind": "code", "prompt": "return 1", "new_chat": "counter"}
+        )
+        self.assertEqual((result["chat"], result["turn"]), ("counter", 1))
+        later = r.run("review_claude", {"prompt": "test", "chat": "counter"})
+        self.assertIn("return 1", later["claude_text"])
+
     def test_codex_context_for_each_profile(self):
         for slot in r.SLOTS:
             answer = r.run("ask_claude", {"prompt": "One synthetic check", "profile": slot})
@@ -175,7 +260,7 @@ class RelayTests(unittest.TestCase):
         system = self.install_guidance()
         self.build_context()
         for tool in r.dispatch("tools/list", {})["tools"]:
-            if tool["name"] != "claude_status":
+            if tool["name"] not in ("claude_status", "list_chats"):
                 self.assertEqual(tool["inputSchema"]["properties"]["skill"]["enum"], list(r.SKILLS))
         out = r.run("review_claude", {"prompt": "Check a Blender head turn", "focus": "design"})
         self.assertEqual(out["skill_sections"], ["core", "checks"])
@@ -329,7 +414,7 @@ class RelayTests(unittest.TestCase):
     def test_only_declared_tools(self):
         self.assertEqual(
             [x["name"] for x in r.dispatch("tools/list", {})["tools"]],
-            ["claude_status", "create_with_claude", "review_claude", "ask_claude"],
+            ["claude_status", "create_with_claude", "review_claude", "ask_claude", "list_chats"],
         )
         self.assertTrue(r.dispatch("tools/call", {"name": "setup", "arguments": {}})["isError"])
 
@@ -696,7 +781,7 @@ class RelayTests(unittest.TestCase):
                 )
                 p.stdin.flush()
                 self.assertEqual(json.loads(p.stdout.readline())["id"], 1)
-                self.assertIn(len(json.loads(p.stdout.readline())["result"]["tools"]), (2, 4))
+                self.assertIn(len(json.loads(p.stdout.readline())["result"]["tools"]), (2, 5))
                 time.sleep(0.45)
                 partial = packet(3, "ping")
                 p.stdin.write(partial[:20])
