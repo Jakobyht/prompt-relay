@@ -8,13 +8,29 @@ For example, Codex can ask Claude for a Blender shot plan, then build and check 
 
 ## A short round trip
 
-Codex calls `review_claude`. Claude Code calls `ask_codex`. Both accept the same single argument.
+Codex calls `review_claude`. Claude Code calls `ask_codex`. Send just a prompt for an isolated, temporary question.
 
 ```json
 {"prompt":"Invent one counterexample to the claim that a timed-out job is safe to repeat."}
 ```
 
 The host selects one useful question, receives the answer in the same tool call, verifies it and continues. Both routes request low effort and at most 100 words. There is no separate inbox, polling step or chain of agents. Larger drafts and media reviews use medium effort by default. Keep private work local. [Connect both hosts](docs/setup.md#connect-claude-code-to-codex) and choose approvals for your account.
+
+## Pick a conversation
+
+When a follow-up will depend on earlier work, create a named chat with the first question. This works in either direction.
+
+```json
+{"new_chat":"register","context":"Four-bit rising-edge register","prompt":"Suggest a test that distinguishes it from a transparent latch."}
+```
+
+Later, send a second question to that exact chat.
+
+```json
+{"chat":"register","prompt":"What should the output be on the second sample of your test?"}
+```
+
+The receiving CLI resumes its native session. The caller gets the answer, chat name and turn number. `list_chats` shows only saved relay names, purposes, turn counts and availability on that side. The two directions have separate histories. [Open or link an existing session](docs/routing.md#saved-conversations) from the local CLI. Keep every turn public or invented.
 
 ## Try a decision offline
 
@@ -85,7 +101,9 @@ The status command checks configured logins without prompting a model. One profi
 
 ## What leaves the Mac
 
-A Claude text request sends the approved brief and fixed task guidance to Anthropic. A restricted worker gets no built-in tools, project attachments, conversation history or additional MCP servers. The Blender option adds selected sections of [reviewed notes](relay.md). Model-generated code is saved as text. Inspect it before using it.
+A Claude text request sends the approved brief and fixed task guidance to Anthropic. A restricted worker gets no built-in tools, project attachments or additional MCP servers. The Blender option adds selected sections of [reviewed notes](relay.md). Model-generated code is saved as text. Inspect it before using it.
+
+Named sessions persist in the provider CLI's local history. On resume that CLI can include prior turns in the model request. The relay never copies the sender's full conversation to the other assistant. Only link an idle session if its entire history is suitable for the other assistant to learn from.
 
 An authorized Codex text check sends its brief to OpenAI. An authorized video review sends the question, sampled frames and audio from the selected interval. Use `review-video --prepare` for a local preview. The editor keeps ownership of the source. Never upload private recordings, account state or logs as examples.
 

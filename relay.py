@@ -31,7 +31,7 @@ SLOTS = ("a", "b", "c")
 MAX_PROMPT = 24000
 MAX_REVIEW = 1600
 MAX_ADVICE = 1800
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 SKILLS = ("auto", "cinematic-blender", "none")
 # Only these reviewed, public Blender notes may enter the worker context.
 BLENDER_DIGEST = "8e004ca67c455b32ca03c09351d1d85e44eae3dcf5b8eafa82dedfe150999c4c"
@@ -60,8 +60,8 @@ FOCUS = {
     "hard_algorithm": HARD,
 }
 HINT = (
-    "Public or invented only. review_claude with just prompt for one useful check. "
-    "create_with_claude for drafts or 3D plans. ask_claude by request. Verify locally."
+    "Public only. review_claude for checks, create_with_claude for drafts. "
+    "Temporary by default. Use new_chat to start or chat to resume via list_chats. Verify replies."
 )
 REVIEW_INSTRUCTIONS = (
     "Answer the question directly in at most 100 words. For a claim, include the decisive "
@@ -526,6 +526,29 @@ def local_module(name):
     return module
 
 
+chats = local_module("chats")
+
+
+def book(target):
+    return chats.Book(ROOT, HOME, target, Stop)
+
+
+def chat_request(target, args):
+    if not set(args) & chats.FIELDS:
+        return None, None, args["prompt"]
+    store = book(target)
+    row = store.prepare(args)
+    prompt = args["prompt"]
+    if "context" in args:
+        context = args["context"]
+        validate(context)
+        validate_review(context, 160)
+        if not context.isprintable():
+            raise Stop("Use a single short public purpose. No prompt sent.")
+        prompt = "Chat purpose: " + context + "\n\n" + prompt
+    return store, row, prompt
+
+
 def production():
     return local_module("production")
 
@@ -626,6 +649,7 @@ def stream(
     review=False,
     instruction="",
     guidance="",
+    session=None,
 ):
     # A single typed text block, never shell arguments, files, or a history transcript.
     obj = {
@@ -638,6 +662,13 @@ def stream(
         s for s in (ARGS[-1], guidance, REVIEW_INSTRUCTIONS if review else "", instruction) if s
     )
     command = [CLAUDE, *ARGS[:-1], system, "--model", MODELS[model], "--effort", effort]
+    if session:
+        command.remove("--no-session-persistence")
+        command.extend(["--system-prompt-snapshot", "off"])
+        if session["resume"]:
+            command.extend(["--resume", session["resume"]])
+        else:
+            command.extend(["--session-id", session["id"], "--name", session["name"]])
     with (
         subprocess.Popen(
             command,
@@ -694,12 +725,23 @@ def stream(
                 proc.wait()
 
 
-def send(data, slot, prompt, *, model, effort, review, instruction="", sections=()):
+def send(
+    data, slot, prompt, *, model, effort, review, instruction="", sections=(), store=None, row=None
+):
     entry = data[slot]
     init, result, answered, reported = False, None, False, None
     thinking_tokens = None
     expected = MODELS[model]
     guidance = blender_guidance(slot, sections) if sections else ""
+    session = None
+    if row:
+        row.update(slot=slot, owner=entry["id"])
+        session = {
+            "id": row["id"],
+            "name": row["name"],
+            "resume": str(store.check(row)) if "stamp" in row else None,
+        }
+        store.begin(row)
     with contextlib.closing(
         stream(
             slot,
@@ -709,11 +751,15 @@ def send(data, slot, prompt, *, model, effort, review, instruction="", sections=
             review=review,
             instruction=instruction,
             guidance=guidance,
+            session=session,
             deadline=600 if instruction else 300,
         )
     ) as events:
         for event in events:
             kind = event.get("type")
+            if session and (kind in ("assistant", "result") or event.get("subtype") == "init"):
+                if event.get("session_id") != session["id"]:
+                    raise Stop("Claude returned a different or unknown chat. No retry.")
             if kind in ("system", "assistant", "result"):
                 level = event.get("effort") or event.get("effortLevel") or event.get("effort_level")
                 if level is not None:
@@ -777,6 +823,8 @@ def send(data, slot, prompt, *, model, effort, review, instruction="", sections=
         "claude_text": plain[:limit],
         "truncated": len(plain) > limit,
     }
+    if session:
+        reply.update(store.finish(row, session["id"]))
     if sections:
         reply.update(skill="cinematic-blender", skill_sections=list(sections))
     if thinking_tokens is not None:
@@ -806,6 +854,8 @@ def run(tool, args):
         extra = {"focus"} if review else {"profile"}
         if create:
             extra = {"kind", "format", "seconds", "audio"}
+        if review or create:
+            extra |= chats.FIELDS
         if set(args) - ({"prompt", "model", "effort", "skill"} | extra) or requested not in (
             "auto",
             *SLOTS,
@@ -823,7 +873,10 @@ def run(tool, args):
             if focus not in tuple(FOCUS):
                 raise Stop("Choose an eligible review focus. No prompt sent.")
             default = FOCUS[focus]
-        model = args.get("model", default)
+        named = bool(set(args) & chats.FIELDS)
+        model = args.get("model", "opus" if named else default)
+        if named and model != "opus":
+            raise Stop("Saved chats use the configured Opus model. No prompt sent.")
         effort = args.get("effort", CREATE_EFFORT if create else TEXT_EFFORT)
         if model not in tuple(MODELS) or effort not in EFFORTS:
             raise Stop("Select a configured model and a supported effort. No prompt sent.")
@@ -843,6 +896,13 @@ def run(tool, args):
                 "next_fable_profile": fable["next_profile"] if "fable" in MODELS else None,
                 "policy": policy(),
             }
+        store, row, prompt = chat_request("claude", args)
+        if row and "slot" in row:
+            requested = row["slot"]
+            if data.get(requested, {}).get("id") != row["owner"]:
+                raise Stop(
+                    "The original Claude profile is unavailable or has changed. No prompt sent."
+                )
         if create:
             prod = production()
             try:
@@ -878,19 +938,24 @@ def run(tool, args):
             result = send(
                 data,
                 slot,
-                args["prompt"],
+                prompt,
                 model=model,
                 effort=effort,
                 review=review,
                 instruction=instruction,
                 sections=sections,
+                store=store,
+                row=row,
             )
         except Stop as e:
             raise Stop(f"Profile {slot.upper()}. {e}")
         if not create:
             return result
         try:
-            return prod.publish(opts, result)
+            receipt = prod.publish(opts, result)
+            if row:
+                receipt.update(chat=result["chat"], turn=result["turn"])
+            return receipt
         except prod.Failed as exc:
             raise Stop(str(exc))
         except Exception:
@@ -1043,6 +1108,10 @@ TOOLS = [
         },
     },
 ]
+for item in TOOLS:
+    if item["name"] in ("review_claude", "create_with_claude"):
+        item["inputSchema"]["properties"].update(chats.SCHEMA)
+
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -1055,7 +1124,10 @@ CODEX_TOOL = {
     ),
     "inputSchema": {
         "type": "object",
-        "properties": {"prompt": {"type": "string", "minLength": 1, "maxLength": MAX_REVIEW}},
+        "properties": {
+            "prompt": {"type": "string", "minLength": 1, "maxLength": MAX_REVIEW},
+            **chats.SCHEMA,
+        },
         "required": ["prompt"],
         "additionalProperties": False,
     },
@@ -1069,17 +1141,30 @@ CODEX_TOOL = {
 
 
 def reverse_call(name, args):
-    if name != "ask_codex" or not isinstance(args, dict) or set(args) != {"prompt"}:
-        raise Stop("Expected only ask_codex with a prompt. No prompt sent.")
+    if (
+        name != "ask_codex"
+        or not isinstance(args, dict)
+        or "prompt" not in args
+        or set(args) - ({"prompt"} | chats.FIELDS)
+    ):
+        raise Stop("Expected ask_codex with a prompt and optional chat. No prompt sent.")
     validate(args["prompt"])
     validate_review(args["prompt"])
     directories()
     with locked():
         if not policy()["auto_enabled"]:
             raise Stop("Automatic handoffs are off. Continue locally. No prompt sent.")
+        store, row, prompt = chat_request("codex", args)
         worker = local_module("ask_codex")
+        meta = {}
         try:
-            answer = worker.query(args["prompt"])
+            if row:
+                sid, answer = worker.query(
+                    prompt, chat=row, chat_dir=ROOT / "empty", before_send=lambda: store.begin(row)
+                )
+                meta = store.finish(row, sid)
+            else:
+                answer = worker.query(prompt)
         except worker.Unavailable as exc:
             raise Stop(str(exc)) from None
         except ValueError:
@@ -1087,6 +1172,7 @@ def reverse_call(name, args):
         except (OSError, subprocess.SubprocessError):
             raise Stop("Codex unavailable or timed out. Delivery uncertain. No retry.") from None
         return {
+            **meta,
             "codex_text": answer[:MAX_ADVICE],
             "truncated": len(answer) > MAX_ADVICE,
             "effort_requested": worker.EFFORT,
@@ -1097,7 +1183,7 @@ def dispatch(method, params, *, reverse=False):
     if method == "initialize":
         requested = params.get("protocolVersion")
         hint = (
-            "Use ask_codex once for a useful public or invented check. Verify the reply locally."
+            "Use ask_codex on public examples. Optional new_chat starts a saved chat, chat resumes an exact name from list_chats. Verify replies."
             if reverse
             else HINT
         )
@@ -1119,8 +1205,9 @@ def dispatch(method, params, *, reverse=False):
     if method == "ping":
         return {}
     if method == "tools/list":
+        extra = [chats.LIST_TOOL] if policy()["auto_enabled"] else []
         if reverse:
-            return {"tools": [CODEX_TOOL] if policy()["auto_enabled"] else []}
+            return {"tools": [CODEX_TOOL, *extra] if extra else []}
         return {
             "tools": [
                 t
@@ -1128,11 +1215,19 @@ def dispatch(method, params, *, reverse=False):
                 if t["name"] not in ("review_claude", "create_with_claude")
                 or policy()["auto_enabled"]
             ]
+            + extra
         }
     if method == "tools/call":
         try:
             handler = reverse_call if reverse else run
-            value = handler(params.get("name"), params.get("arguments", {}))
+            if params.get("name") == "list_chats":
+                if params.get("arguments", {}) != {} or not policy()["auto_enabled"]:
+                    raise Stop("Chat listing unavailable or invalid arguments.")
+                directories()
+                with locked():
+                    value = book("codex" if reverse else "claude").summary()
+            else:
+                value = handler(params.get("name"), params.get("arguments", {}))
             text, failed = json.dumps(value, ensure_ascii=False), False
         except Stop as exc:
             text, failed = str(exc), True
@@ -1230,6 +1325,100 @@ def check():
             print(str(exc))
 
 
+def chat_cli(opts):
+    action, target = opts.action, opts.target
+    if action in ("new", "send"):
+        if sys.stdin.isatty():
+            raise Stop("Pipe one short public question on stdin.")
+        text = sys.stdin.read(MAX_REVIEW + 2)
+        if len(text) > MAX_REVIEW + 1:
+            raise Stop("Question too long. No prompt sent.")
+        args = {"prompt": text.strip()}
+        args["new_chat" if action == "new" else "chat"] = opts.name
+        if action == "new" and opts.context is not None:
+            args["context"] = opts.context
+        value = (
+            run("review_claude", args) if target == "claude" else reverse_call("ask_codex", args)
+        )
+        print(json.dumps(value, ensure_ascii=False, indent=2))
+        return
+    directories()
+    with locked():
+        store = book(target)
+        if action == "list":
+            print(json.dumps(store.summary(), ensure_ascii=False, indent=2))
+            return
+        if action == "link":
+            if not opts.public or not sys.stdin.isatty():
+                raise Stop(
+                    "Link in a local terminal only after confirming the entire chat is public or invented."
+                )
+            if target == "codex" and opts.profile:
+                raise Stop("Only Claude links take a profile.")
+            args = {"new_chat": opts.name, "prompt": "", "context": opts.context}
+            store, row, _ = chat_request(target, args)
+            if target == "claude":
+                slot = opts.profile
+                if not slot:
+                    raise Stop("Select the original Claude profile with --profile.")
+                verify_claude()
+                owner = state().get(slot, {}).get("id")
+                if not owner or auth(slot).get("id") != owner:
+                    raise Stop("Verify the original Claude profile first.")
+                row.update(slot=slot, owner=owner)
+            store.link(row, opts.session_id)
+            print("Linked the selected session. No message sent.")
+            return
+        row = store.lookup(opts.name)
+        if action == "refresh":
+            if not opts.public or not sys.stdin.isatty() or row["pending"]:
+                raise Stop(
+                    "Only refresh a completed chat from a terminal after checking the whole session is public."
+                )
+            if target == "claude":
+                verify_claude()
+                if auth(row["slot"]).get("id") != row["owner"]:
+                    raise Stop("The original Claude profile is unavailable or changed.")
+            row["stamp"] = store.transcript(row)[1]
+            store.save()
+            print("Confirmed the current contents of the same session. No message sent.")
+            return
+        if action == "forget":
+            del store.rows[opts.name]
+            store.save()
+            print("Removed the relay name. Native history is unchanged.")
+            return
+        path, _ = store.transcript(row)
+        if target == "codex":
+            subprocess.run(["/usr/bin/open", "codex://threads/" + row["id"]], check=True)
+            return
+        if not sys.stdin.isatty():
+            raise Stop("Open an interactive Claude Code chat from your terminal.")
+        verify_claude()
+        if auth(row["slot"]).get("id") != row["owner"]:
+            raise Stop("The original Claude profile is unavailable or changed.")
+        # Open the native interactive session in a clean directory. Any new edits
+        # invalidate the stored file stamp and require a fresh opt-in before sharing.
+        command = [
+            str(CLAUDE),
+            "--safe-mode",
+            "--strict-mcp-config",
+            "--tools",
+            "",
+            "--permission-mode",
+            "dontAsk",
+            "--resume",
+            str(path),
+            "--model",
+            MODELS["opus"],
+            "--effort",
+            TEXT_EFFORT,
+        ]
+        environment = env(row["slot"])
+    os.chdir(ROOT / "empty")
+    os.execve(CLAUDE, command, environment)
+
+
 def main():
     os.umask(0o077)
     if sys.argv[1:2] == ["plan"]:
@@ -1256,6 +1445,25 @@ def main():
         prog="prompt-relay", description="Prompt Relay • local Claude Code for Codex"
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
+    commands = sub.add_parser(
+        "chat", help="start, resume, list, open or manage named public sessions"
+    ).add_subparsers(dest="action", required=True)
+    for action in ("new", "send", "list", "open", "link", "refresh", "forget"):
+        op = commands.add_parser(action)
+        op.add_argument("target", choices=("claude", "codex"))
+        if action != "list":
+            op.add_argument("name")
+        if action in ("link", "new"):
+            op.add_argument("--context", required=action == "link", help="short public purpose")
+        if action == "link":
+            op.add_argument("session_id")
+            op.add_argument("--profile", choices=SLOTS)
+        if action in ("link", "refresh"):
+            op.add_argument(
+                "--public",
+                action="store_true",
+                help="Confirm this entire idle session is safe to share with the other agent",
+            )
     sub.add_parser("plan", help="explain when and how to delegate without sending anything")
     sub.add_parser("ask-codex", help="request one approved, independent Codex text check")
     sub.add_parser("serve", help="MCP over standard input/output")
@@ -1302,7 +1510,9 @@ def main():
         "render", help="render an edited local storyboard without calling Claude"
     ).add_argument("storyboard", type=Path)
     args = parser.parse_args()
-    if args.cmd == "serve":
+    if args.cmd == "chat":
+        chat_cli(args)
+    elif args.cmd == "serve":
         serve()
     elif args.cmd == "serve-codex":
         serve(reverse=True)

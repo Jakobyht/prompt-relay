@@ -18,7 +18,15 @@ from pathlib import Path
 import tomllib
 
 SOURCE = Path(__file__).resolve().parent
-MODULES = ("production.py", "motion.py", "review_video.py", "ask_codex.py", "plan.py", "relay.py")
+MODULES = (
+    "production.py",
+    "motion.py",
+    "review_video.py",
+    "ask_codex.py",
+    "plan.py",
+    "chats.py",
+    "relay.py",
+)
 BEGIN = "<!-- prompt-relay:start -->"
 END = "<!-- prompt-relay:end -->"
 
@@ -94,6 +102,27 @@ def mcp_config(text, app):
             raise ValueError(
                 "A different or disabled prompt_relay entry exists. Existing configuration preserved."
             )
+        # Migrate only the exact old generated allowlist inside this server.
+        old = (
+            'enabled_tools = ["claude_status", "review_claude", "ask_claude", "create_with_claude"]'
+        )
+        if current.get("enabled_tools") == [
+            "claude_status",
+            "review_claude",
+            "ask_claude",
+            "create_with_claude",
+        ]:
+            head, header, tail = text.partition("[mcp_servers.prompt_relay]\n")
+            body, separator, rest = tail.partition("\n[")
+            if header and old in body.splitlines():
+                body = body.replace(old, old[:-1] + ', "list_chats"]', 1)
+                updated = head + header + body + separator + rest
+                current["enabled_tools"].append("list_chats")
+                if tomllib.loads(updated)["mcp_servers"]["prompt_relay"] != current:
+                    raise ValueError(
+                        "Check existing registration. Could not migrate tool names safely."
+                    )
+                return updated
         return text
     # Ask for confirmation by default. Existing operator preferences always win.
     block = f"""[mcp_servers.prompt_relay]
@@ -102,7 +131,7 @@ args = {json.dumps(args)}
 cwd = {json.dumps(str(app))}
 startup_timeout_sec = 30
 tool_timeout_sec = 1800
-enabled_tools = ["claude_status", "review_claude", "ask_claude", "create_with_claude"]
+enabled_tools = ["claude_status", "review_claude", "ask_claude", "create_with_claude", "list_chats"]
 """
     for tool in ("ask_claude", "create_with_claude", "review_claude"):
         block += f'\n[mcp_servers.prompt_relay.tools.{tool}]\napproval_mode = "prompt"\n'

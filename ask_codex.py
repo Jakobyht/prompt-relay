@@ -1,4 +1,4 @@
-"""One bounded public question to a fresh Codex CLI session. No chat queue."""
+"""One bounded public question to a fresh or explicitly selected Codex CLI session."""
 
 import argparse
 import json
@@ -127,7 +127,55 @@ def run():
         sys.exit(str(e))
 
 
-def query(task):
+def chat_result(output, expected):
+    """Only take the answer for this invocation and a matching completed turn."""
+    sid, answer, started, completed = None, None, False, False
+    try:
+        for line in output.splitlines():
+            e = json.loads(line)
+            kind = e["type"]
+            if completed or kind in ("error", "turn.failed"):
+                raise ValueError
+            if kind == "thread.started":
+                if sid is not None or not e["thread_id"] or expected not in (None, e["thread_id"]):
+                    raise ValueError
+                sid = e["thread_id"]
+            elif kind == "turn.started":
+                if not sid or started:
+                    raise ValueError
+                started = True
+            elif kind.startswith("item."):
+                item = e["item"]
+                # The macOS profile deliberately blocks personal instructions.
+                if (
+                    sid
+                    and not started
+                    and kind == "item.completed"
+                    and item["type"] == "error"
+                    and item.get("message", "").startswith(
+                        "Failed to read global AGENTS.md instructions"
+                    )
+                    and "Operation not permitted" in item["message"]
+                ):
+                    continue
+                if not started or item["type"] not in ("reasoning", "agent_message"):
+                    raise ValueError
+                if kind == "item.completed" and item["type"] == "agent_message":
+                    answer = item["text"]
+            elif kind == "turn.completed":
+                completed = True
+        if not started or not completed or not isinstance(answer, str) or not answer.strip():
+            raise ValueError
+    except (ValueError, TypeError, AttributeError, KeyError):
+        raise Unavailable("Unexpected Codex chat or incomplete answer. No retry.") from None
+    return sid, clean(answer)
+
+
+def clean(text):
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", text).strip()
+
+
+def query(task, *, chat=None, before_send=None, chat_dir=None):
     """None is preflight only. A real request preflights inline and sends at most once."""
     if task is not None:
         if os.environ.get("CODEX_THREAD_ID"):
@@ -154,7 +202,7 @@ def query(task):
         if "logged in using chatgpt" not in inspect("login", "status").lower():
             raise Unavailable("ChatGPT login unconfirmed. No prompt sent.")
         help_text = inspect("exec", "--help")
-        for flag in FLAGS + ["--disable"]:
+        for flag in FLAGS + ["--disable"] + (["--json", "--cd"] if chat is not None else []):
             if flag.startswith("--") and flag not in help_text:
                 raise Unavailable("A required CLI flag is unavailable. No prompt sent.")
         features = inspect(*CONSTRAINTS, "features", "list")
@@ -166,8 +214,23 @@ def query(task):
                 raise Unavailable("Could not verify feature setting: " + f + ". No prompt sent.")
         if task is None:
             return "ChatGPT login and CLI flags confirmed. No model call. Model access and credit balance untested."
+        flags = FLAGS.copy()
+        sid = None
+        if chat is not None:
+            sid = chat["id"]
+            flags.remove("--ephemeral")
+            flags.extend(["--json", "--cd", str(chat_dir or name)])
+            if sid:
+                # The CLI accepts this shortcut only on fresh turns. Both multi-agent
+                # features are still disabled and checked above, including on resume.
+                flags.remove("--no-subagents")
+        command = worker_command([COD, "exec", *flags, *CONSTRAINTS, "-"], name, text_only=True)
+        if sid:
+            command[-1:] = ["resume", sid, "-"]
+        if before_send:
+            before_send()
         result = sp.run(
-            worker_command([COD, "exec", *FLAGS, *CONSTRAINTS, "-"], name, text_only=True),
+            command,
             input=task,
             cwd=name,
             env=env,
@@ -179,7 +242,7 @@ def query(task):
             raise Unavailable(
                 "No usable Codex response. Delivery uncertain. Do not resend automatically."
             )
-        return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", result.stdout).strip()
+        return chat_result(result.stdout, sid) if chat is not None else clean(result.stdout)
 
 
 if __name__ == "__main__":

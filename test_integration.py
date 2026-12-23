@@ -5,10 +5,12 @@ import importlib.util
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -122,7 +124,7 @@ class ReverseTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         base = Path(temp.name).resolve()
-        m = patch.multiple(relay, ROOT=base / "config", APP=base / "app")
+        m = patch.multiple(relay, ROOT=base / "config", APP=base / "app", HOME=base)
         m.start()
         self.addCleanup(m.stop)
         relay.directories()
@@ -132,6 +134,174 @@ class ReverseTests(unittest.TestCase):
 
     def call(self, args, name="ask_codex"):
         return relay.dispatch("tools/call", {"name": name, "arguments": args}, reverse=True)
+
+    def native_session(self):
+        sid = str(uuid.uuid4())
+        cfg = relay.HOME / ".codex"
+        path = cfg / "sessions" / ("test-" + sid + ".jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("synthetic original\n")
+        db = sqlite3.connect(cfg / "state_5.sqlite")
+        self.addCleanup(db.close)
+        db.execute("create table if not exists threads (id text,rollout_path text,archived int)")
+        db.execute("insert into threads values (?,?,0)", (sid, str(path)))
+        db.commit()
+        return sid, path, db
+
+    def test_named_codex_exact_id_and_turn(self):
+        sid, path, db = self.native_session()
+        sends = []
+
+        def fake(cmd, **opts):
+            if "login" in cmd:
+                reply = "Logged in using ChatGPT"
+            elif "--help" in cmd:
+                reply = " ".join(ask.FLAGS + ["--disable", "--json", "--cd"])
+            elif "features" in cmd:
+                reply = "\n".join(f"{f} false" for f in ask.OFF)
+            else:
+                sends.append(cmd)
+                self.assertNotIn("--ephemeral", cmd)
+                self.assertIn("--json", cmd)
+                self.assertIn("read-only", cmd)
+                self.assertNotIn("--last", cmd)
+                self.assertIn('model_reasoning_effort="low"', cmd)
+                for flag in ask.OFF:
+                    self.assertIn(flag, cmd)
+                if len(sends) == 1:
+                    self.assertIn("Queue testing", opts["input"])
+                    self.assertNotIn("resume", cmd)
+                else:
+                    self.assertEqual(cmd[-3:], ["resume", sid, "-"])
+                    self.assertNotIn("--no-subagents", cmd)
+                    self.assertNotIn("Queue testing", opts["input"])
+                with path.open("a") as f:
+                    f.write("next turn\n")
+                reply = "\n".join(
+                    json.dumps(e)
+                    for e in [
+                        {"type": "thread.started", "thread_id": sid},
+                        {
+                            "type": "item.completed",
+                            "item": {
+                                "type": "error",
+                                "message": "Failed to read global AGENTS.md instructions from fixture: Operation not permitted",
+                            },
+                        },
+                        {"type": "turn.started"},
+                        {
+                            "type": "item.completed",
+                            "item": {"type": "agent_message", "text": "Reply " + str(len(sends))},
+                        },
+                        {"type": "turn.completed"},
+                    ]
+                )
+            return subprocess.CompletedProcess(cmd, 0, reply, "")
+
+        with patch.object(ask.sp, "run", side_effect=fake), patch.dict(os.environ, {}, clear=True):
+            a = self.call({"new_chat": "queue", "context": "Queue testing", "prompt": "Initial"})
+            b = self.call({"chat": "queue", "prompt": "Follow up"})
+            self.assertFalse(a["isError"], a)
+            self.assertFalse(b["isError"], b)
+            answer = json.loads(b["content"][0]["text"])
+            self.assertEqual(
+                (answer["chat"], answer["turn"], answer["codex_text"]), ("queue", 2, "Reply 2")
+            )
+            self.assertNotIn(sid, str(b))
+            self.assertTrue(self.call({"chat": "typo", "prompt": "No delivery"})["isError"])
+            db.execute("update threads set archived=1")
+            db.commit()
+            self.assertTrue(self.call({"chat": "queue", "prompt": "No delivery"})["isError"])
+            self.assertEqual(len(sends), 2)
+
+    def test_linked_chats_need_explicit_opt_in_and_stop_if_changed(self):
+        sid, path, db = self.native_session()
+        store = relay.book("codex")
+        self.assertEqual(store.summary()["chats"], [])
+        store.link(store.prepare({"new_chat": "demo"}), sid)
+        with self.assertRaises(relay.Stop):
+            store.link(store.prepare({"new_chat": "duplicate"}), sid)
+        self.assertEqual(store.prepare({"chat": "demo"})["id"], sid)
+        path.write_text("Updated outside relay")
+        self.assertEqual(store.summary()["chats"][0]["state"], "changed")
+        with patch.object(ask, "query") as send:
+            self.assertTrue(self.call({"prompt": "test", "chat": "demo"})["isError"])
+            send.assert_not_called()
+        del store.rows["demo"]
+        store.save()
+        self.assertTrue(path.exists())
+        self.assertEqual(store.summary()["chats"], [])
+
+    def test_dispatch_locks_both_names_and_checks_binding_before_reply(self):
+        first, p1, _ = self.native_session()
+        second, p2, _ = self.native_session()
+        store = relay.book("codex")
+        for name, sid in (("alpha", first), ("beta", second)):
+            store.link(store.prepare({"new_chat": name}), sid)
+
+        def rebind(prompt, *, chat, before_send, chat_dir):
+            before_send()
+            self.assertEqual(chat["id"], first)
+            other = self.call({"chat": "beta", "prompt": "Conflicting request"})
+            self.assertTrue(other["isError"])
+            with self.assertRaises(relay.Stop):
+                relay.chat_cli(
+                    type("Opts", (), {"action": "forget", "target": "codex", "name": "alpha"})()
+                )
+            # Simulate another writer ignoring the lock.
+            raw = json.loads(store.path.read_text())
+            a, b = raw["codex"]["alpha"], raw["codex"]["beta"]
+            a["id"], b["id"] = b["id"], a["id"]
+            store.path.write_text(json.dumps(raw))
+            return first, "stale reply"
+
+        with patch.object(ask, "query", side_effect=rebind) as query:
+            result = self.call({"chat": "alpha", "prompt": "First task"})
+        query.assert_called_once()
+        self.assertTrue(result["isError"])
+        self.assertNotIn("stale reply", str(result))
+        self.assertTrue(relay.book("codex").lookup("alpha")["pending"])
+
+    def test_reject_mismatched_or_incomplete_events(self):
+        sid = str(uuid.uuid4())
+        started = json.dumps({"type": "thread.started", "thread_id": sid}) + "\n"
+        turn = json.dumps({"type": "turn.started"}) + "\n"
+        message = (
+            json.dumps(
+                {"type": "item.completed", "item": {"type": "agent_message", "text": "answer"}}
+            )
+            + "\n"
+        )
+        complete = json.dumps({"type": "turn.completed"})
+        with self.assertRaises(ask.Unavailable):
+            ask.chat_result(started + turn + message + complete, str(uuid.uuid4()))
+        for data in (
+            started + turn + message,
+            started + turn + complete,
+            started + started + turn + message + complete,
+            started + turn + message + complete + "\n" + turn,
+            started
+            + turn
+            + json.dumps({"type": "item.completed", "item": {"type": "command_execution"}})
+            + "\n"
+            + message
+            + complete,
+        ):
+            with self.assertRaises(ask.Unavailable):
+                ask.chat_result(data, sid)
+
+    def test_private_index_and_lock(self):
+        path = relay.ROOT / "chats.json"
+        path.write_text("not json")
+        with self.assertRaises(relay.Stop):
+            relay.book("codex")
+        path.unlink()
+        path.symlink_to(relay.ROOT / "missing")
+        with self.assertRaises(relay.Stop):
+            relay.book("codex")
+        with relay.locked(), patch.object(ask, "query") as send:
+            self.assertTrue(self.call({"new_chat": "job", "prompt": "Check"})["isError"])
+            send.assert_not_called()
 
     def test_one_inline_answer(self):
         def fake(args, **opts):
@@ -172,7 +342,7 @@ class ReverseTests(unittest.TestCase):
 
     def test_reverse_scope_filters_and_cached_calls(self):
         names = [entry["name"] for entry in relay.dispatch("tools/list", {}, reverse=True)["tools"]]
-        self.assertEqual(names, ["ask_codex"])
+        self.assertEqual(names, ["ask_codex", "list_chats"])
         with patch.object(ask.sp, "run") as run:
             for args in (
                 {},
@@ -331,6 +501,9 @@ class InstallTests(unittest.TestCase):
         )
         self.conf.write_text(value)
         self.assertFalse(self.install(apply=True))
+        self.assertEqual(self.conf.read_text(), value)
+        self.conf.write_text(value.replace(', "list_chats"', ""))
+        self.assertEqual(self.install(apply=True), [self.conf])
         self.assertEqual(self.conf.read_text(), value)
         self.conf.write_text('[mcp_servers.prompt_relay]\ncommand = "different"\n')
         with self.assertRaises(ValueError):

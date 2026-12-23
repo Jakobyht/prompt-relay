@@ -23,7 +23,8 @@ python3 -m venv "$HOME/.local/share/relay-venv"
 | `~/.local/bin/prompt-relay` | Launcher using the selected Python |
 | `~/.local/share/prompt-relay` | Python modules and private `runtime.json` containing executable paths, digest and model IDs |
 | `~/.config/prompt-relay` | Profile slots, login state, private routing state, lock and an empty working directory |
-| `~/.codex/config.toml` | Optional MCP registration for four tools. A fresh registration asks for approval on model calls |
+| `~/.codex/config.toml` | Optional MCP registration for five tools. A fresh registration asks for approval on model calls |
+| `~/.config/prompt-relay/chats.json` | Local aliases, purposes, native session IDs, profile bindings, file metadata and delivery state. Created on the first saved handoff |
 | `~/.codex/AGENTS.md` and Claude `CLAUDE.md` files | Optional managed guidance in the default and three profile configurations |
 | `~/Downloads/Claude Projects` | Generated drafts, storyboards and video outputs |
 
@@ -41,7 +42,9 @@ claude mcp get prompt_relay
 
 Repeat the two Claude commands with the corresponding `CLAUDE_CONFIG_DIR` for each interactive profile you want to enable. If the server is already registered, inspect it with `mcp get` first. Check the command and arguments. Open a fresh chat after registration. In an untrusted folder Claude Code can leave the server unchecked. The relay's restricted Claude workers never load this server.
 
-Each host decides when to ask and whether to prompt. For automatic short questions, allow only `mcp__prompt_relay__ask_codex` in [Claude Code permissions](https://code.claude.com/docs/en/permissions) and approve `review_claude` on the Codex side. Leave full consultations, shell permissions and media authorization separate. Only grant these permissions if you trust the two hosts to select public material. Calls use subscription quota.
+Each host decides when to ask and whether to prompt. For automatic short questions, allow `mcp__prompt_relay__ask_codex` in [Claude Code permissions](https://code.claude.com/docs/en/permissions) and approve `review_claude` on the Codex side. The read-only discovery tools are `mcp__prompt_relay__list_chats` and `list_chats` respectively. Leave full consultations, shell permissions and media authorization separate. Only grant these permissions if you trust the two hosts to select public material. Calls use subscription quota.
+
+On upgrade the installer adds `list_chats` to the exact original generated Codex tool list. If you maintain a custom list, add this name yourself. Start fresh sessions to refresh cached tool schemas. [Named chats](routing.md#saved-conversations) use [Claude Code session flags](https://code.claude.com/docs/en/cli-reference) and [Codex exec resume](https://developers.openai.com/codex/noninteractive). They require compatible local session storage. The Codex adapter checks the installed `state_5.sqlite` layout in read-only mode. If an upgrade changes the native format, use temporary questions until the adapter has been verified.
 
 Remove the reverse registration with `claude mcp remove --scope user prompt_relay` for each enabled profile. Remove the matching permission rule if you added it.
 
