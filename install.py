@@ -13,9 +13,8 @@ import stat
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
-
 import tomllib
+from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
 MODULES = (
@@ -49,6 +48,7 @@ def check_claude(binary):
     with tempfile.TemporaryDirectory() as d:
         result = subprocess.run(
             [binary, "--help"],
+            check=False,
             cwd=d,
             capture_output=True,
             stdin=subprocess.DEVNULL,
@@ -174,7 +174,84 @@ def atomic(path, body, mode):
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def install(home, runtime, *, register=False, agents=False, update=False, apply=False, helper=None):
+def needs_reverse(home):
+    """Check only the named user registration. Claude Code owns writes to this file."""
+    raw = current(home / ".claude.json")
+    if raw is None:
+        return True
+    try:
+        servers = json.loads(raw).get("mcpServers", {})
+        if not isinstance(servers, dict):
+            raise TypeError
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Check Claude Code user settings or use --no-reverse.") from None
+    if "prompt_relay" not in servers:
+        return True
+    entry = servers["prompt_relay"]
+    if (
+        not isinstance(entry, dict)
+        or entry.get("type", "stdio") != "stdio"
+        or entry.get("command") != str(home / ".local/bin/prompt-relay")
+        or entry.get("args") != ["serve-codex"]
+        or entry.get("disabled")
+    ):
+        raise ValueError(
+            "Conflicting Claude Code registration preserved. Review it or use --no-reverse."
+        )
+    return False
+
+
+def register_reverse(home, claude):
+    # Avoid loading project settings or starting servers for a health check.
+    if not needs_reverse(home):
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        command = [
+            claude,
+            "mcp",
+            "add",
+            "--scope",
+            "user",
+            "--transport",
+            "stdio",
+            "prompt_relay",
+            "--",
+            str(home / ".local/bin/prompt-relay"),
+            "serve-codex",
+        ]
+        try:
+            result = subprocess.run(
+                command,
+                check=False,
+                cwd=directory,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=40,
+                env={
+                    "HOME": str(home),
+                    "PATH": os.defpath,
+                    "DISABLE_AUTOUPDATER": "1",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                },
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("Claude Code registration uncertain. Check docs/setup.md.") from None
+    if result.returncode or needs_reverse(home):
+        raise ValueError("Claude Code registration unconfirmed. Check docs/setup.md.")
+
+
+def install(
+    home,
+    runtime,
+    *,
+    register=True,
+    agents=True,
+    reverse=True,
+    update=False,
+    apply=False,
+    helper=None,
+):
     """Plan all writes before committing any. Keep credentials, routing state and unrelated settings intact."""
     app = home / ".local/share/prompt-relay"
     root = home / ".config/prompt-relay"
@@ -220,13 +297,23 @@ def install(home, runtime, *, register=False, agents=False, update=False, apply=
     if register:
         edit(home / ".codex/config.toml", lambda text: mcp_config(text, app))
     if agents:
-        for folder in (home / ".codex", home / ".claude", *(root / k for k in "abc")):
-            name = "AGENTS.md" if folder == home / ".codex" else "CLAUDE.md"
-            text = (SOURCE / "agents" / name).read_text()
-            edit(folder / name, lambda old: agent_block(old, text))
+        override = home / ".codex/AGENTS.override.md"
+        codex_doc = override if (current(override) or b"").strip() else home / ".codex/AGENTS.md"
+        codex_text = (SOURCE / "agents/AGENTS.md").read_text()
+        claude_text = (SOURCE / "agents/CLAUDE.md").read_text()
+        skill = (SOURCE / "agents/prompt-relay/SKILL.md").read_bytes()
+        edit(codex_doc, lambda old: agent_block(old, codex_text))
+        add(home / ".agents/skills/prompt-relay/SKILL.md", skill)
+        for folder in (home / ".claude", *(root / k for k in "abc")):
+            edit(folder / "CLAUDE.md", lambda old: agent_block(old, claude_text))
+            add(folder / "skills/prompt-relay/SKILL.md", skill)
 
-    if not apply or not changes:
-        return [c[0] for c in changes]
+    connect = register and reverse and runtime.get("codex") and needs_reverse(home)
+    planned = [c[0] for c in changes]
+    if connect:
+        planned.append(home / ".claude.json")
+    if not apply or not planned:
+        return planned
     private_mkdir(root)
     fd = os.open(root / "request.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+b") as lock:
@@ -238,6 +325,9 @@ def install(home, runtime, *, register=False, agents=False, update=False, apply=
                     raise ValueError(f"{path.name} changed during installation.")
                 atomic(path, body, mode)
                 done.append((path, old, prev))
+            if connect:
+                # Final operation. Never restore Claude settings from a stale snapshot.
+                register_reverse(home, runtime["claude"])
         except BaseException:
             for path, old, prev in reversed(done):
                 if old is None:
@@ -245,7 +335,7 @@ def install(home, runtime, *, register=False, agents=False, update=False, apply=
                 else:
                     atomic(path, old, prev)
             raise
-    return [c[0] for c in changes]
+    return planned
 
 
 def model_id(value):
@@ -273,9 +363,20 @@ def main():
     p.add_argument(
         "--codex-model", type=model_id, help="Optional Codex model ID, otherwise use CLI default"
     )
-    p.add_argument("--register", action="store_true", help="Add Prompt Relay to Codex MCP")
     p.add_argument(
-        "--agents", action="store_true", help="Add short instructions for Codex and Claude Code"
+        "--register",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Register both MCP directions by default. --no-register leaves both alone.",
+    )
+    p.add_argument(
+        "--no-reverse", action="store_true", help="Skip the Claude Code user MCP registration."
+    )
+    p.add_argument(
+        "--agents",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Install the host instructions and skill by default. --no-agents leaves them alone.",
     )
     p.add_argument(
         "--idle-helper", action="store_true", help="Build optional macOS idle helper with cc"
@@ -320,6 +421,7 @@ def main():
         runtime,
         register=args.register,
         agents=args.agents,
+        reverse=not args.no_reverse,
         update=args.update,
         apply=args.apply,
         helper=helper,
@@ -329,6 +431,20 @@ def main():
         print(path.relative_to(home))
     if not changes:
         print("Already up to date.")
+    if args.agents:
+        print("Routing instructions and prompt-relay skills included for Codex and Claude Code.")
+    else:
+        print("Host guidance unchanged.")
+    if not args.register:
+        print("Both MCP registrations unchanged.")
+    elif args.no_reverse or not codex:
+        print("Claude Code reverse registration skipped. See docs/setup.md.")
+    else:
+        print(
+            "Includes Claude Code user registration via claude mcp add. Approval settings preserved."
+        )
+    if args.apply:
+        print("Finish account setup and open fresh sessions in both hosts. See docs/setup.md.")
 
 
 if __name__ == "__main__":

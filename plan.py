@@ -45,9 +45,14 @@ RULES = {
         {"kind": "video"},
         "2D motion graphics only. Check the storyboard, decode the file and review the mix.",
     ),
+    "storyboard": (
+        "create_with_claude",
+        {"kind": "data", "model": "opus"},
+        "Request timed teaching beats and visible actions. Check facts and timing locally.",
+    ),
     "blender": (
         "create_with_claude",
-        {"kind": "data", "skill": "cinematic-blender"},
+        {"kind": "data", "skill": "cinematic-blender", "model": "opus"},
         "Ask for a shot plan or dimensions. Model, render and inspect locally.",
     ),
     "decision": (

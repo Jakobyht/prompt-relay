@@ -23,16 +23,35 @@ python3 -m venv "$HOME/.local/share/relay-venv"
 | `~/.local/bin/prompt-relay` | Launcher using the selected Python |
 | `~/.local/share/prompt-relay` | Python modules and private `runtime.json` containing executable paths, digest and model IDs |
 | `~/.config/prompt-relay` | Profile slots, login state, private routing state, lock and an empty working directory |
-| `~/.codex/config.toml` | Optional MCP registration for five tools. A fresh registration asks for approval on model calls |
+| `~/.codex/config.toml` | Default MCP registration for five tools. A fresh registration asks for approval on model calls |
 | `~/.config/prompt-relay/chats.json` | Local aliases, purposes, native session IDs, profile bindings, file metadata and delivery state. Created on the first saved handoff |
-| `~/.codex/AGENTS.md` and Claude `CLAUDE.md` files | Optional managed guidance in the default and three profile configurations |
+| `~/.codex/AGENTS.md` and Claude `CLAUDE.md` files | Managed instructions in both hosts and the three relay profiles. A nonempty global Codex AGENTS.override.md takes precedence |
+| `~/.agents/skills/prompt-relay/SKILL.md` | Shared routing skill for Codex |
+| `~/.claude/skills/prompt-relay/SKILL.md` | Claude Code routing skill, also installed under each relay profile |
+| `~/.claude.json` | When Codex is available, the Claude CLI adds the user-scoped reverse MCP registration |
 | `~/Downloads/Claude Projects` | Generated drafts, storyboards and video outputs |
 
-`--agents` edits only the marked guidance block. Existing instructions outside the block are retained. The installer refuses a different or disabled MCP registration. Existing approval preferences remain unchanged. The optional `--idle-helper` compiles [the macOS idle helper](../relay-idle.c) with the system C compiler. Without it, the Python worker stays resident while connected.
+**Default installation changed in 3.5.** Review the preview before applying or updating. Instructions and registration are enabled by default. The older `--agents` and `--register` flags still work. Pass `--no-agents` to leave host instructions and the routing skill alone. Pass `--no-register` to leave both MCP registrations alone, or `--no-reverse` for the Claude Code side only. These options do not remove previously installed files. The existing pinned Blender notes remain part of the relay.
+
+The installer updates the marked instruction block and preserves surrounding text. Keep local account and model requirements outside the markers. Changed skill files require review before using `--update`. The installer targets the standard Codex and Claude home directories. For customized homes manage registration and guidance yourself. The skill describes when to use a tool. Host permissions, account eligibility and user instructions still apply.
+
+Check `prompt-relay plan storyboard --public` and `prompt-relay plan storyboard --public --local-only`. Expect Opus data and local respectively. Neither contacts a provider.
+
+The installer refuses a different or disabled MCP registration. Existing approval preferences remain unchanged. The optional `--idle-helper` compiles [the macOS idle helper](../relay-idle.c) with the system C compiler. Without it, the Python worker stays resident while connected.
 
 ## Connect Claude Code to Codex
 
-Check that the Codex CLI is signed in to ChatGPT and supports the required features. To make one public question tool available in Claude Code, run the following in a trusted working directory after installing the relay.
+The installer uses `claude mcp add` for the default Claude Code user when a Codex executable is found. It skips a matching registration and stops on a conflicting one. It leaves the host’s tool approvals intact. If registration fails or times out, the installer rolls back its managed files. The Claude CLI owns its user settings, so check the registration before trying again.
+
+After installation, sign in to Codex with ChatGPT. Check both tools in a trusted working directory.
+
+```sh
+codex mcp get prompt_relay
+"$HOME/.local/bin/prompt-relay" ask-codex --check
+claude mcp get prompt_relay
+```
+
+If Codex was unavailable, rerun setup with `--codex /absolute/path --update` and review the preview before applying. For a missing reverse registration or a separate interactive Claude profile, run the following only after verifying that profile has no conflicting registration.
 
 ```sh
 "$HOME/.local/bin/prompt-relay" ask-codex --check
@@ -40,7 +59,7 @@ claude mcp add --scope user --transport stdio prompt_relay -- "$HOME/.local/bin/
 claude mcp get prompt_relay
 ```
 
-Repeat the two Claude commands with the corresponding `CLAUDE_CONFIG_DIR` for each interactive profile you want to enable. If the server is already registered, inspect it with `mcp get` first. Check the command and arguments. Open a fresh chat after registration. In an untrusted folder Claude Code can leave the server unchecked. The relay's restricted Claude workers never load this server.
+For a separate interactive profile set its `CLAUDE_CONFIG_DIR` on both Claude commands. If the server is already registered, inspect it with `mcp get` first. Check the command and arguments. Open a fresh chat after registration. In an untrusted folder Claude Code can leave the server unchecked. The relay's restricted Claude workers never load this server.
 
 Each host decides when to ask and whether to prompt. For automatic short questions, allow `mcp__prompt_relay__ask_codex` in [Claude Code permissions](https://code.claude.com/docs/en/permissions) and approve `review_claude` on the Codex side. The read-only discovery tools are `mcp__prompt_relay__list_chats` and `list_chats` respectively. Leave full consultations, shell permissions and media authorization separate. Only grant these permissions if you trust the two hosts to select public material. Calls use subscription quota.
 
@@ -70,4 +89,4 @@ The router uses only enabled identities, checks eligibility before sending and s
 
 Rerun the same installation command with `--update` to preview changes after reviewing new source, the binary and the chosen model IDs. Add `--apply` to write them. If a required flag is missing, use a compatible installation. Keep restricted mode and the integrity checks enabled. Keep the selected Python environment available.
 
-To remove the integration, stop active relay jobs, remove only the `mcp_servers.prompt_relay` section and its child tables, and remove the marked instruction blocks. Remove the launcher and installed relay modules you no longer need. Manage sign-out using the vendor’s CLI for each configuration. Preserve any account data, personal skills, downloaded projects and review folders you still need. Never delete an entire shared configuration directory merely to uninstall the relay.
+To remove the integration, stop active relay jobs, remove the user-scoped Claude registration as described above, remove only the `mcp_servers.prompt_relay` section and its child tables, and remove the marked instruction blocks and only the corresponding installed `skills/prompt-relay/SKILL.md` copies after checking for local edits. Remove the launcher and installed relay modules you no longer need. Manage sign-out using the vendor’s CLI for each configuration. Preserve any account data, personal skills, downloaded projects and review folders you still need. Never delete an entire shared configuration directory merely to uninstall the relay.

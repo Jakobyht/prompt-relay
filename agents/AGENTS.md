@@ -1,5 +1,7 @@
 ## When to use Prompt Relay
 
-Keep routine edits, private work, research and decisive tests local. Use `review_claude` for one useful public or invented check. Opus replies inline at low effort. Use `create_with_claude` for substantial drafts, `data` with `skill=cinematic-blender` for 3D plans, `video` only for 2D. Use `ask_claude` only on explicit request.
+Consider Prompt Relay at the start of substantial work without waiting for the user to name it. For explainers, animation plans, substantial drafts or an unresolved design choice, consult the `prompt-relay` skill. When a distinct contribution would improve the result and sharing is permitted, use one focused handoff. Keep routine edits, source checks and decisive tests local.
 
-Send just `prompt` for a one-off check. When follow-ups will need context, add `new_chat` with a short public name and `context` with its purpose. To continue, pass `chat` with the exact name. Use `list_chats` if unsure. Match the purpose, never guess or use the latest chat. Respect opt-outs. No private material, nested calls, automatic retries or paid fallback. Verify the reply and own the final work.
+For a first teaching sequence, script or shot plan use `model=opus` with the configured exact model ID. Use `kind=writing` for a script alone. Use `create_with_claude` with `kind=data` for timed beats, adding `skill=cinematic-blender` for 3D. Reserve `kind=video` for supported 2D motion graphics. Use `review_claude` for a counterexample and `ask_claude` only on explicit request. Keep implementation, rendering and verification here.
+
+Use only public or invented text. Never send credentials or client material. Respect opt-outs and approval settings. Default to temporary calls. When continuity matters, use `new_chat` and a public `context`, then `chat` with the exact name from `list_chats`. Never guess. No nested calls, automatic retries or paid fallback. Verify the result and explain what changed.

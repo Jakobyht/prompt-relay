@@ -6,6 +6,12 @@ Prompt Relay connects **Codex and Claude Code** on one Mac. Give the other assis
 
 For example, Codex can ask Claude for a Blender shot plan, then build and check the scene locally. In the other direction, Claude can send an authorized cut to Codex for timed picture and sound notes before making the next edit.
 
+## Collaboration is built into setup
+
+Ask Codex for an educational animation and it can request a timed storyboard from Opus before building the scene. Ask Claude Code to resolve a difficult design choice and it can ask Codex for a test. You can describe the work in your own words. Routine edits and decisive checks stay local.
+
+The [installer](#install-on-macos) adds [Codex instructions](agents/AGENTS.md), [Claude Code instructions](agents/CLAUDE.md) and a [shared skill](agents/prompt-relay/SKILL.md) by default. It registers Codex tools and, when the Codex CLI is available, the reverse tool in the default Claude Code account. Downloading the repository or previewing the install leaves host settings untouched. Sign-ins and host approval prompts still apply.
+
 ## A short round trip
 
 Codex calls `review_claude`. Claude Code calls `ask_codex`. Send just a prompt for an isolated, temporary question.
@@ -14,7 +20,7 @@ Codex calls `review_claude`. Claude Code calls `ask_codex`. Send just a prompt f
 {"prompt":"Invent one counterexample to the claim that a timed-out job is safe to repeat."}
 ```
 
-The host selects one useful question, receives the answer in the same tool call, verifies it and continues. Both routes request low effort and at most 100 words. There is no separate inbox, polling step or chain of agents. Larger drafts and media reviews use medium effort by default. Keep private work local. [Connect both hosts](docs/setup.md#connect-claude-code-to-codex) and choose approvals for your account.
+The host selects one useful question, receives the answer in the same tool call, verifies it and continues. Both routes request low effort and at most 100 words. There is no separate inbox, polling step or chain of agents. Larger drafts and media reviews use medium effort by default. Keep private work local. [Check both hosts](docs/setup.md#connect-claude-code-to-codex) and choose approvals for your account.
 
 ## Pick a conversation
 
@@ -47,7 +53,7 @@ The first command returns a plan like this.
 ```json
 {
   "action": "create_with_claude",
-  "arguments": {"kind": "data", "skill": "cinematic-blender"},
+  "arguments": {"kind": "data", "skill": "cinematic-blender", "model": "opus"},
   "reason": "Ask for a shot plan or dimensions. Model, render and inspect locally.",
   "sent": false
 }
@@ -61,6 +67,7 @@ The second keeps the test local. The third recommends a review of the approved c
 | --- | --- | --- |
 | Small edit, private context, current research, or a decisive local test | Stay local | The original sources, files or tests |
 | Large, self-contained task using public or invented material | `create_with_claude` | Draft, standalone code, analysis or JSON against acceptance criteria |
+| Educational animation or explainer script | `create_with_claude` with Opus and `kind=data` for timed beats or `kind=writing` for prose | Check teaching sequence, timing and claims locally |
 | 3D prop, garment, lighting or animation | `create_with_claude` with `kind=data` and `skill=cinematic-blender` | Build and inspect the Blender shot locally |
 | Short 2D motion graphic | `create_with_claude` with `kind=video` | Storyboard, rendered MP4, subtitles and audio |
 | Codex needs a short independent answer | `review_claude` | Check the answer or reproduce the counterexample |
@@ -76,15 +83,15 @@ Use your own trusted native [Claude Code CLI](https://code.claude.com/docs/en/cl
 
 1. Clone the repository and inspect `install.py`. Use a user-controlled Python 3.11+ interpreter. For video, install FFmpeg with FFprobe and a Python environment containing Pillow. The 2D renderer uses macOS fonts and optionally the system voice.
 2. Choose the exact Opus model ID your Claude CLI and account support. The relay checks the responding ID. An alias that resolves to a different ID will fail verification. The installer checks required flags and pins the local executable. It never downloads another CLI.
-3. Preview the changes, then apply them. `--register` adds the Codex MCP server. `--agents` adds short, marked instruction blocks for Codex and Claude Code. Omit either option if you manage that part yourself.
+3. Preview the changes, check the paths, then apply them. Use `--codex /absolute/path` if Codex is outside PATH. To manage host settings yourself, use `--no-agents` to skip instructions and skills, `--no-register` to skip both tool registrations, or `--no-reverse` to skip just the Claude Code registration. Use the same options for preview and apply. These switches leave existing settings in place.
 
 ```sh
 git clone https://github.com/Jakobyht/prompt-relay.git
 cd prompt-relay
 printf 'Exact Opus model ID for your account  '
 read -r OPUS_ID
-python3 -IS -B install.py --opus-model "$OPUS_ID" --register --agents
-python3 -IS -B install.py --opus-model "$OPUS_ID" --register --agents --apply
+python3 -IS -B install.py --opus-model "$OPUS_ID"
+python3 -IS -B install.py --opus-model "$OPUS_ID" --apply
 ```
 
 4. Connect one profile interactively. Sign in through the vendor’s browser flow. Keep login codes and credentials out of chats. Then open a fresh Codex or Claude Code session.
@@ -97,7 +104,9 @@ python3 -IS -B install.py --opus-model "$OPUS_ID" --register --agents --apply
 
 The status command checks configured logins without prompting a model. One profile is sufficient. The optional `b` and `c` slots are for other eligible personal subscriptions you control. The desktop app can keep its own sign-in. [Setup, limits and removal](docs/setup.md) covers individual flags, approval prompts and upgrades.
 
-5. To give Claude Code the reverse tool, follow [Connect Claude Code to Codex](docs/setup.md#connect-claude-code-to-codex). This registration is separate from the Codex setup above.
+5. Sign in to Codex with ChatGPT for reverse checks. Open fresh sessions. Follow [Check both directions](docs/setup.md#connect-claude-code-to-codex) for verification, missing tools and non-default Claude profiles.
+
+Try a planning-only request in each host. “Describe how you would storyboard a 30-second lesson on wheel motion. Which available skill and tool would you use? Do not send anything.” Codex should identify the Opus data route. Claude Code should lead the storyboard itself. Repeat with a spelling fix, which should stay local. Model decisions can vary. The offline planner only tests the intended rules.
 
 ## What leaves the Mac
 

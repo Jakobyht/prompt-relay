@@ -1,6 +1,6 @@
 # Give the other assistant one useful job
 
-The host decides whether to delegate. A new chat can read the short operating instructions installed with `--agents`. Codex also receives tool descriptions from the MCP server. The worker sees only the approved material and task guidance. One assistant owns the final answer and edits.
+The host decides whether to delegate. New sessions load short host instructions installed by default. The `prompt-relay` skill expands the decision rules when a task matches. Start with one contribution that can change the outcome. Codex also receives tool descriptions from the MCP server. The worker sees only the approved material and task guidance. One assistant owns the final answer and edits.
 
 ## First check whether the handoff will help
 
@@ -61,6 +61,16 @@ The Codex session must have a current, unarchived entry in the local CLI index. 
 ## Codex asks Claude
 
 The following are example MCP arguments. The real model tools consume subscription capacity. Ask for the smallest independent unit that would change the result.
+
+### Educational storyboard
+
+For a substantial new explainer, consider a timed sequence before rendering. For example, a request to explain the seasons with a 3D globe can use one `create_with_claude` call.
+
+```json
+{"model":"opus","kind":"data","skill":"cinematic-blender","prompt":"Plan a 40-second Blender lesson for teenagers. Return narration, shot timings, camera and globe positions. Address one misconception about the seasons and give a visual test."}
+```
+
+Check whether the globe keeps the same axial orientation over its orbit. Compare the hemispheres on both solstices and time the spoken words. A script alone uses `kind=writing`. A trim, caption fix or local-only request stays in the original host. When Claude Code leads the same lesson, keep the creative work there and involve Codex only for a useful independent test or authorized review.
 
 ### 3D production
 

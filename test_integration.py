@@ -9,12 +9,11 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import uuid
 from pathlib import Path
 from unittest.mock import patch
-
-import tomllib
 
 
 def module(name):
@@ -31,6 +30,21 @@ relay = module("relay")
 
 
 class RoutingTests(unittest.TestCase):
+    def test_storyboard_selection(self):
+        plan = routes.plan("storyboard", public=True)
+        self.assertEqual(plan["action"], "create_with_claude")
+        self.assertEqual(plan["arguments"], {"kind": "data", "model": "opus"})
+        self.assertFalse(plan["sent"])
+        for options in (
+            {},
+            {"public": True, "origin": "claude"},
+            {"public": True, "local_only": True},
+            {"public": True, "nested": True},
+            {"public": True, "decisive_test": True},
+            {"public": True, "auto": False},
+        ):
+            self.assertEqual(routes.plan("storyboard", **options)["action"], "local")
+
     def test_only_bounded_handoffs(self):
         for task, kind in (
             ("draft", "writing"),
@@ -215,7 +229,7 @@ class ReverseTests(unittest.TestCase):
             self.assertEqual(len(sends), 2)
 
     def test_linked_chats_need_explicit_opt_in_and_stop_if_changed(self):
-        sid, path, db = self.native_session()
+        sid, path, _ = self.native_session()
         store = relay.book("codex")
         self.assertEqual(store.summary()["chats"], [])
         store.link(store.prepare({"new_chat": "demo"}), sid)
@@ -233,8 +247,8 @@ class ReverseTests(unittest.TestCase):
         self.assertEqual(store.summary()["chats"], [])
 
     def test_dispatch_locks_both_names_and_checks_binding_before_reply(self):
-        first, p1, _ = self.native_session()
-        second, p2, _ = self.native_session()
+        first, _, _ = self.native_session()
+        second, _, _ = self.native_session()
         store = relay.book("codex")
         for name, sid in (("alpha", first), ("beta", second)):
             store.link(store.prepare({"new_chat": name}), sid)
@@ -432,6 +446,112 @@ class InstallTests(unittest.TestCase):
     def install(self, **kw):
         return installer.install(self.home, self.runtime, register=True, agents=True, **kw)
 
+    def test_opt_out_and_skill_discovery(self):
+        installer.install(self.home, self.runtime, agents=False, register=False, apply=True)
+        self.assertFalse(self.conf.exists())
+        self.assertFalse(self.agents.exists())
+        self.assertFalse((self.home / ".claude/skills/prompt-relay/SKILL.md").exists())
+        self.install(apply=True)
+        expected = (installer.SOURCE / "agents/prompt-relay/SKILL.md").read_bytes()
+        for folder in (
+            self.home / ".agents",
+            self.home / ".claude",
+            *(self.home / ".config/prompt-relay" / slot for slot in "abc"),
+        ):
+            skill = folder / "skills/prompt-relay/SKILL.md"
+            self.assertEqual(skill.read_bytes(), expected)
+            self.assertEqual(skill.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.install(apply=True), [])
+        skill.write_text("custom instructions")
+        with self.assertRaises(ValueError):
+            self.install(apply=True)
+        self.assertEqual(skill.read_text(), "custom instructions")
+
+    def test_default_both_directions(self):
+        config = self.home / ".claude.json"
+        self.runtime["codex"] = "fake-codex"
+        config.write_text(json.dumps({"mcpServers": {"other": {"command": "keep"}}}))
+        expected = self.home / ".local/bin/prompt-relay"
+
+        def fake_add(cmd, **opts):
+            self.assertTrue(expected.is_file())
+            self.assertEqual(opts["env"]["HOME"], str(self.home))
+            self.assertNotIn("CLAUDE_CONFIG_DIR", opts["env"])
+            self.assertEqual(
+                cmd,
+                [
+                    self.runtime["claude"],
+                    "mcp",
+                    "add",
+                    "--scope",
+                    "user",
+                    "--transport",
+                    "stdio",
+                    "prompt_relay",
+                    "--",
+                    str(expected),
+                    "serve-codex",
+                ],
+            )
+            data = json.loads(config.read_text())
+            data["mcpServers"]["prompt_relay"] = {
+                "type": "stdio",
+                "command": cmd[-2],
+                "args": cmd[-1:],
+            }
+            config.write_text(json.dumps(data))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(installer.subprocess, "run", side_effect=fake_add) as run:
+            preview = installer.install(self.home, self.runtime)
+            self.assertIn(config, preview)
+            self.assertFalse(expected.exists())
+            run.assert_not_called()
+            self.assertEqual(installer.install(self.home, self.runtime, apply=True), preview)
+            self.assertEqual(installer.install(self.home, self.runtime, apply=True), [])
+            run.assert_called_once()
+        self.assertIn("other", json.loads(config.read_text())["mcpServers"])
+        self.assertIn("prompt-relay", self.agents.read_text())
+        self.assertIn("prompt-relay", (self.home / ".claude/CLAUDE.md").read_text())
+        tools = tomllib.loads(self.conf.read_text())["mcp_servers"]["prompt_relay"]["tools"]
+        self.assertTrue(all(tool["approval_mode"] == "prompt" for tool in tools.values()))
+
+    def test_conflict_and_no_reverse(self):
+        self.runtime["codex"] = "fake-codex"
+        path = self.home / ".claude.json"
+        body = '{"mcpServers":{"prompt_relay":{"command":"keep"}}}'
+        path.write_text(body)
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            installer.install(self.home, self.runtime, apply=True)
+        self.assertFalse(self.conf.exists())
+        with patch.object(installer.subprocess, "run") as call:
+            installer.install(self.home, self.runtime, reverse=False, apply=True)
+            self.assertTrue(self.conf.exists())
+            self.assertEqual(path.read_text(), body)
+            call.assert_not_called()
+
+    def test_reverse_failure_rolls_back_managed_files(self):
+        self.runtime["codex"] = "fake-codex"
+        with (
+            patch.object(
+                installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)
+            ),
+            self.assertRaisesRegex(ValueError, "registration unconfirmed"),
+        ):
+            installer.install(self.home, self.runtime, apply=True)
+        self.assertFalse(self.conf.exists())
+        self.assertFalse(self.agents.exists())
+        self.assertFalse((self.home / ".agents/skills/prompt-relay/SKILL.md").exists())
+
+    def test_active_override_preserved(self):
+        override = self.agents.with_name("AGENTS.override.md")
+        override.parent.mkdir()
+        override.write_text("Personal rules\n")
+        installer.install(self.home, self.runtime, apply=True)
+        self.assertTrue(override.read_text().startswith("Personal rules\n"))
+        self.assertIn(installer.BEGIN, override.read_text())
+        self.assertFalse(self.agents.exists())
+
     def test_preview_install_repeat_and_real_cli(self):
         self.assertTrue(self.install())
         self.assertEqual(list(self.home.iterdir()), [])
@@ -529,9 +649,8 @@ class InstallTests(unittest.TestCase):
                 raise OSError("synthetic disk error")
             actual(path, data, mode)
 
-        with patch.object(installer, "atomic", side_effect=fail):
-            with self.assertRaises(OSError):
-                self.install(apply=True)
+        with patch.object(installer, "atomic", side_effect=fail), self.assertRaises(OSError):
+            self.install(apply=True)
         self.assertFalse((self.app / "motion.py").exists())
         self.assertFalse(self.conf.exists())
 
