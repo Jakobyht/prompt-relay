@@ -18,6 +18,7 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
 MODULES = (
+    "subscriptions.py",
     "production.py",
     "motion.py",
     "review_video.py",
@@ -90,6 +91,17 @@ def agent_block(text, template):
     return text.split(BEGIN)[0] + block + text.split(END)[1]
 
 
+DEFAULT_TOOLS = [
+    "claude_status",
+    "review_claude",
+    "ask_claude",
+    "create_with_claude",
+    "list_chats",
+    "ask_gemini",
+    "ask_grok",
+]
+
+
 def mcp_config(text, app):
     current = tomllib.loads(text).get("mcp_servers", {}).get("prompt_relay")
     args = ["-I", "-S", str(app / "relay.py"), "serve"]
@@ -102,22 +114,23 @@ def mcp_config(text, app):
             raise ValueError(
                 "A different or disabled prompt_relay entry exists. Existing configuration preserved."
             )
-        # Migrate only the exact old generated allowlist inside this server.
-        old = (
-            'enabled_tools = ["claude_status", "review_claude", "ask_claude", "create_with_claude"]'
-        )
-        if current.get("enabled_tools") == [
-            "claude_status",
-            "review_claude",
-            "ask_claude",
-            "create_with_claude",
-        ]:
+        # Only migrate the generated allowlists. Preserve custom limits and per-tool approvals.
+        allowed = current.get("enabled_tools")
+        if allowed in (DEFAULT_TOOLS[:4], DEFAULT_TOOLS[:5]):
             head, header, tail = text.partition("[mcp_servers.prompt_relay]\n")
             body, separator, rest = tail.partition("\n[")
+            old = "enabled_tools = " + json.dumps(allowed)
             if header and old in body.splitlines():
-                body = body.replace(old, old[:-1] + ', "list_chats"]', 1)
+                body = body.replace(old, "enabled_tools = " + json.dumps(DEFAULT_TOOLS), 1)
                 updated = head + header + body + separator + rest
-                current["enabled_tools"].append("list_chats")
+                current["enabled_tools"] = DEFAULT_TOOLS
+                approvals = current.setdefault("tools", {})
+                for tool in DEFAULT_TOOLS[5:]:
+                    if tool not in approvals:
+                        updated += (
+                            f'\n[mcp_servers.prompt_relay.tools.{tool}]\napproval_mode = "prompt"\n'
+                        )
+                        approvals[tool] = {"approval_mode": "prompt"}
                 if tomllib.loads(updated)["mcp_servers"]["prompt_relay"] != current:
                     raise ValueError(
                         "Check existing registration. Could not migrate tool names safely."
@@ -131,9 +144,9 @@ args = {json.dumps(args)}
 cwd = {json.dumps(str(app))}
 startup_timeout_sec = 30
 tool_timeout_sec = 1800
-enabled_tools = ["claude_status", "review_claude", "ask_claude", "create_with_claude", "list_chats"]
+enabled_tools = {json.dumps(DEFAULT_TOOLS)}
 """
-    for tool in ("ask_claude", "create_with_claude", "review_claude"):
+    for tool in ("ask_claude", "create_with_claude", "review_claude", *DEFAULT_TOOLS[5:]):
         block += f'\n[mcp_servers.prompt_relay.tools.{tool}]\napproval_mode = "prompt"\n'
     result = text + ("\n\n" if text else "") + block
     tomllib.loads(result)
@@ -344,6 +357,46 @@ def model_id(value):
     return value
 
 
+def subscription_clients(home, agy=None, grok=None, gemini_model="gemini-helium-high"):
+    """Never run a similarly named program discovered on PATH. Require vendor signatures."""
+    clients = {}
+    for provider, name, selected, team in (
+        ("gemini", "agy", agy, "EQHXZ8M8AV"),
+        ("grok", "grok", grok, "5Y6N3AJ54S"),
+    ):
+        local = home / ".local/bin" / name
+        candidate = selected or (str(local) if local.is_file() else shutil.which(name))
+        if not candidate:
+            continue
+        binary = executable(candidate)
+        check = subprocess.run(
+            [
+                "/usr/bin/codesign",
+                "--verify",
+                "--strict",
+                f'-R=anchor apple generic and certificate leaf[subject.OU] = "{team}"',
+                binary,
+            ],
+            check=False,
+            capture_output=True,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+        )
+        if check.returncode:
+            if selected:
+                raise ValueError(f"Unverified {name} executable.")
+            print(f"Skipping {name}. Unexpected code signature.")
+            continue
+        with binary.open("rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        clients[provider] = {"path": str(binary), "sha256": digest}
+        if provider == "gemini":
+            if not gemini_model.startswith("gemini-"):
+                raise ValueError("Select an exact Gemini ID from agy models.")
+            clients[provider]["model"] = gemini_model
+    return clients
+
+
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
@@ -358,6 +411,17 @@ def main():
     )
     p.add_argument(
         "--fable-model", type=model_id, help="Optional second model ID for exceptional checks"
+    )
+    p.add_argument("--agy", help="Path to the Google Antigravity CLI")
+    p.add_argument(
+        "--gemini-model",
+        type=model_id,
+        default="gemini-helium-high",
+        help="Gemini ID from agy models",
+    )
+    p.add_argument("--grok", help="Path to the native Grok CLI")
+    p.add_argument(
+        "--no-subscriptions", action="store_true", help="Exclude optional Gemini and Grok clients"
     )
     p.add_argument("--codex", help="Installed Codex executable for reverse handoffs")
     p.add_argument(
@@ -398,6 +462,13 @@ def main():
         "codex_model": args.codex_model,
         "codex": str(executable(codex)) if codex else None,
     }
+    if not args.no_subscriptions:
+        clients = subscription_clients(home, args.agy, args.grok, args.gemini_model)
+        if clients:
+            runtime["subscriptions"] = clients
+            for provider, client in clients.items():
+                print(f"Optional {provider} subscription client at {client['path']}")
+            print("Run prompt-relay providers after installation to check sign-ins.")
     if args.fable_model:
         runtime["models"]["fable"] = args.fable_model
     helper = None

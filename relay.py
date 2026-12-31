@@ -31,7 +31,7 @@ SLOTS = ("a", "b", "c")
 MAX_PROMPT = 24000
 MAX_REVIEW = 1600
 MAX_ADVICE = 1800
-VERSION = "3.5.0"
+VERSION = "3.6.0"
 SKILLS = ("auto", "cinematic-blender", "none")
 # Only these reviewed, public Blender notes may enter the worker context.
 BLENDER_DIGEST = "8e004ca67c455b32ca03c09351d1d85e44eae3dcf5b8eafa82dedfe150999c4c"
@@ -527,6 +527,9 @@ def local_module(name):
 
 
 chats = local_module("chats")
+subscriptions = local_module("subscriptions")
+NATIVE = CONFIG.get("subscriptions", {})
+NATIVE_SCOPE = "Public or invented text only."
 
 
 def book(target):
@@ -1179,6 +1182,24 @@ def reverse_call(name, args):
         }
 
 
+def subscription_call(provider, args):
+    if provider not in NATIVE or not policy()["auto_enabled"]:
+        raise Stop("Subscription handoff unavailable. No prompt sent.")
+    if not isinstance(args, dict) or set(args) != {"prompt"}:
+        raise Stop("Provide only a text prompt.")
+    prompt = args["prompt"]
+    validate(prompt)
+    validate_review(prompt, BRIEF_LIMIT)
+    directories()
+    with locked():
+        if not policy()["auto_enabled"]:
+            raise Stop("Automatic handoffs disabled. No prompt sent.")
+        try:
+            return subscriptions.request(provider, NATIVE, prompt)
+        except subscriptions.Unavailable as exc:
+            raise Stop(str(exc)) from None
+
+
 def dispatch(method, params, *, reverse=False):
     if method == "initialize":
         requested = params.get("protocolVersion")
@@ -1187,6 +1208,11 @@ def dispatch(method, params, *, reverse=False):
             if reverse
             else HINT
         )
+        if NATIVE:
+            hint += (
+                " Consider one available subscription CLI for text reconciliation (Gemini) or a competing hypothesis (Grok). No API fallback. "
+                + NATIVE_SCOPE
+            )
         if not policy()["auto_enabled"]:
             hint = (
                 "Automatic handoffs disabled."
@@ -1206,6 +1232,8 @@ def dispatch(method, params, *, reverse=False):
         return {}
     if method == "tools/list":
         extra = [chats.LIST_TOOL] if policy()["auto_enabled"] else []
+        if extra:
+            extra.extend(subscriptions.tools(NATIVE, BRIEF_LIMIT, NATIVE_SCOPE))
         if reverse:
             return {"tools": [CODEX_TOOL, *extra] if extra else []}
         return {
@@ -1220,7 +1248,9 @@ def dispatch(method, params, *, reverse=False):
     if method == "tools/call":
         try:
             handler = reverse_call if reverse else run
-            if params.get("name") == "list_chats":
+            if params.get("name") in ("ask_gemini", "ask_grok"):
+                value = subscription_call(params["name"][4:], params.get("arguments"))
+            elif params.get("name") == "list_chats":
                 if params.get("arguments", {}) != {} or not policy()["auto_enabled"]:
                     raise Stop("Chat listing unavailable or invalid arguments.")
                 directories()
@@ -1424,7 +1454,7 @@ def main():
     if sys.argv[1:2] == ["plan"]:
         module = local_module("plan")
         sys.argv.pop(1)
-        module.main(auto=policy()["auto_enabled"])
+        module.main(auto=policy()["auto_enabled"], providers=tuple(NATIVE))
         return
     if sys.argv[1:2] == ["ask-codex"]:
         checker = Path(__file__).resolve().with_name("ask_codex.py")
@@ -1509,8 +1539,18 @@ def main():
     sub.add_parser(
         "render", help="render an edited local storyboard without calling Claude"
     ).add_argument("storyboard", type=Path)
+    sub.add_parser("providers", help="Check subscription CLI logins without sending a prompt")
+    for provider in subscriptions.CLIENTS:
+        sub.add_parser("ask-" + provider, help="Send one permitted text prompt from stdin")
     args = parser.parse_args()
-    if args.cmd == "chat":
+    if args.cmd == "providers":
+        print(json.dumps(subscriptions.status(NATIVE), indent=2))
+    elif args.cmd in ("ask-gemini", "ask-grok"):
+        if sys.stdin.isatty():
+            raise Stop("Pipe one permitted text prompt on stdin.")
+        value = subscription_call(args.cmd[4:], {"prompt": sys.stdin.read(BRIEF_LIMIT + 1)})
+        print(json.dumps(value, ensure_ascii=False, indent=2))
+    elif args.cmd == "chat":
         chat_cli(args)
     elif args.cmd == "serve":
         serve()

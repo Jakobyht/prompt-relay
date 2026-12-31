@@ -17,6 +17,12 @@ Use `review_claude` from Codex or `ask_codex` from Claude Code with just `{"prom
 
 For example, the caller can hold the clock high for two samples after a single rising edge. The expected count stays at one. Use the other assistant's idea to run that test yourself. No second call is needed. Skip this handoff when you already know the decisive test.
 
+## Comparing evidence and testing assumptions
+
+In either host, `ask_gemini` can compare two short public accounts of the same event. Ask which dates conflict and require a phrase from each account. For an alternative hypothesis, `ask_grok` can suggest one other explanation for a fictional drop in sales and a prediction that distinguishes it. Check the text or run the test locally. These are workflow suggestions. They do not establish which model is best.
+
+Use only `{"prompt":"…"}` with up to 4,000 characters. In Claude Code prefix these names with `mcp__prompt_relay__`. Choose one tool and stop if unavailable. Neither subscription route accepts a saved conversation, files or media.
+
 ## Saved conversations
 
 Choose the receiving assistant first. Use `review_claude` or `create_with_claude` for Claude Code and `ask_codex` for Codex. The same optional arguments work on all three.

@@ -18,6 +18,7 @@ jobs:
         run: |
           python3 -IS -B test_relay.py
           python3 -IS -B test_integration.py
+          python3 -IS -B test_subscriptions.py
           python3 -IS -B relay.py plan blender --public
       - name: Install media tools for synthetic tests
         timeout-minutes: 3

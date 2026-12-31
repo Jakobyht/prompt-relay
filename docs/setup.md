@@ -23,7 +23,7 @@ python3 -m venv "$HOME/.local/share/relay-venv"
 | `~/.local/bin/prompt-relay` | Launcher using the selected Python |
 | `~/.local/share/prompt-relay` | Python modules and private `runtime.json` containing executable paths, digest and model IDs |
 | `~/.config/prompt-relay` | Profile slots, login state, private routing state, lock and an empty working directory |
-| `~/.codex/config.toml` | Default MCP registration for five tools. A fresh registration asks for approval on model calls |
+| `~/.codex/config.toml` | Default allowlist for five core tools and two optional subscription tools. A fresh registration asks for approval on model calls |
 | `~/.config/prompt-relay/chats.json` | Local aliases, purposes, native session IDs, profile bindings, file metadata and delivery state. Created on the first saved handoff |
 | `~/.codex/AGENTS.md` and Claude `CLAUDE.md` files | Managed instructions in both hosts and the three relay profiles. A nonempty global Codex AGENTS.override.md takes precedence |
 | `~/.agents/skills/prompt-relay/SKILL.md` | Shared routing skill for Codex |
@@ -66,6 +66,23 @@ Each host decides when to ask and whether to prompt. For automatic short questio
 On upgrade the installer adds `list_chats` to the exact original generated Codex tool list. If you maintain a custom list, add this name yourself. Start fresh sessions to refresh cached tool schemas. [Named chats](routing.md#saved-conversations) use [Claude Code session flags](https://code.claude.com/docs/en/cli-reference) and [Codex exec resume](https://developers.openai.com/codex/noninteractive). They require compatible local session storage. The Codex adapter checks the installed `state_5.sqlite` layout in read-only mode. If an upgrade changes the native format, use temporary questions until the adapter has been verified.
 
 Remove the reverse registration with `claude mcp remove --scope user prompt_relay` for each enabled profile. Remove the matching permission rule if you added it.
+
+## Gemini and Grok subscription clients
+
+1. Install the native [Google Antigravity CLI](https://antigravity.google/docs/cli/headless/) or [Grok CLI](https://docs.grok.com/build/cli/reference) from the vendor on macOS. Check the provider, account, plan limits and overage settings. Use `agy login` for Google and `grok login --oauth` for Grok. Complete sign-in only in the vendor flow.
+2. Run the normal installer preview. It looks for `agy` and `grok` in `~/.local/bin` and on PATH, verifies the macOS vendor signatures and records binary digests. Check the paths. The options `--agy PATH` and `--grok PATH` select executables. Use `--no-subscriptions` to exclude both. The installer does not download clients, sign you in or send prompts.
+3. Choose a Gemini ID listed by `agy models` with `--gemini-model ID`. The current default is `gemini-helium-high`. Grok uses its subscription CLI default. If a binary changes, repeat your original install options with `--update`, review the preview and add `--apply`. Review the selected model again on every update.
+4. Open fresh Codex and Claude Code sessions. Run these checks from Terminal.
+
+```sh
+~/.local/bin/prompt-relay providers
+~/.local/bin/prompt-relay plan reconcile --public
+~/.local/bin/prompt-relay plan challenge --from claude --public
+```
+
+The first command can contact the vendors for account and model information. It makes no model request. The other commands are local recommendations based on configuration. A pending sign-in still blocks delivery. Both hosts expose configured tools. A custom Codex allowlist may need an explicit change. New Codex registrations request confirmation on both calls. `auto off` hides and rejects these tools, including cached calls.
+
+These are one-turn text routes. The optional commands `prompt-relay ask-gemini` and `prompt-relay ask-grok` read a public or invented prompt from stdin and **send it**. Each reply includes `answer`, `provider` and `model_requested`. The requested model is not independent proof of the serving model. Native history, quota and billing rules apply. See [data boundaries](../SECURITY.md). Test with a harmless invented example under your own subscription before relying on either route.
 
 ## Operating the relay
 

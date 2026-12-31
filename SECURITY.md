@@ -15,6 +15,9 @@ Prompt Relay runs as one macOS user. It trusts the local OS, your installed exec
 | --- | --- |
 | `plan` | Local recommendation using task category, flags and manual mode |
 | `status` | Claude Code checks login status for configured profiles. No model prompt |
+| `providers` | Native clients check account status and model availability. Vendor services may be contacted without a model prompt |
+| `ask_gemini` | Google Antigravity CLI receives a single brief on stdin and checks the requested Gemini ID at startup |
+| `ask_grok` | Grok CLI reads a private temporary prompt file outside its working directory. The relay removes the file when the call exits normally or raises a handled error |
 | Claude request | Anthropic receives one text brief plus fixed instructions and any selected Blender sections |
 | `ask_codex` or explicit `ask-codex --send-public` | OpenAI receives a text brief. The manual command is always temporary |
 | `new_chat` or `chat` | The receiving CLI saves the session locally and may send its previous turns to its own provider on resume |
@@ -24,6 +27,12 @@ Prompt Relay runs as one macOS user. It trusts the local OS, your installed exec
 | `render` | Local files in the user's Downloads directory |
 
 Claude Code handles its own sign-in state. The relay stores account identifiers as hashes, recent observations, stops and selection state. CLI, provider or host logs may have independent retention. Never commit runtime settings, prompt logs, generated files or real receipts.
+
+### Optional native clients
+
+The relay starts a fresh worker in an empty directory with a minimal environment. It passes no API keys. On macOS a worker profile restricts access to common host instructions and tool configurations. Gemini receives explicit permission denials for file, command, URL and MCP operations. Grok receives a restricted tool list with web access, memory and subagents disabled. The relay rejects detected custom Grok hooks, MCP servers, plugins, project instructions and external login commands.
+
+The clients still run as you. They may load native account settings, save sessions and use quota or paid overages. Check the active account and disable extra usage at the provider. Neither the sign-in check nor the permissions constitute a billing guarantee or complete isolation. No relay retries or alternative API routes are enabled. Treat a timeout as an uncertain delivery.
 
 ### Automatic questions
 

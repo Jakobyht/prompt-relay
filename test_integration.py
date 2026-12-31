@@ -622,12 +622,33 @@ class InstallTests(unittest.TestCase):
         self.conf.write_text(value)
         self.assertFalse(self.install(apply=True))
         self.assertEqual(self.conf.read_text(), value)
-        self.conf.write_text(value.replace(', "list_chats"', ""))
-        self.assertEqual(self.install(apply=True), [self.conf])
-        self.assertEqual(self.conf.read_text(), value)
+        for size in (4, 5):
+            self.conf.write_text(
+                value.replace(
+                    json.dumps(installer.DEFAULT_TOOLS), json.dumps(installer.DEFAULT_TOOLS[:size])
+                )
+            )
+            self.assertEqual(self.install(apply=True), [self.conf])
+            self.assertEqual(self.conf.read_text(), value)
         self.conf.write_text('[mcp_servers.prompt_relay]\ncommand = "different"\n')
         with self.assertRaises(ValueError):
             self.install(apply=True, update=True)
+
+    def test_upgrade_five_tool_installation(self):
+        self.install(apply=True)
+        old = self.conf.read_text().split("[mcp_servers.prompt_relay.tools.ask_gemini]")[0]
+        old = old.replace(
+            json.dumps(installer.DEFAULT_TOOLS), json.dumps(installer.DEFAULT_TOOLS[:5])
+        )
+        old = old.replace('approval_mode = "prompt"', 'approval_mode = "approve"')
+        self.conf.write_text(old)
+        self.assertEqual(self.install(apply=True), [self.conf])
+        server = tomllib.loads(self.conf.read_text())["mcp_servers"]["prompt_relay"]
+        self.assertEqual(server["enabled_tools"], installer.DEFAULT_TOOLS)
+        self.assertEqual(server["tools"]["ask_claude"]["approval_mode"], "approve")
+        for tool in ("ask_gemini", "ask_grok"):
+            self.assertEqual(server["tools"][tool]["approval_mode"], "prompt")
+        self.assertFalse(self.install(apply=True))
 
     def test_symlinks_and_modified_files_are_preserved(self):
         self.install(apply=True)

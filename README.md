@@ -12,6 +12,8 @@ Ask Codex for an educational animation and it can request a timed storyboard fro
 
 The [installer](#install-on-macos) adds [Codex instructions](agents/AGENTS.md), [Claude Code instructions](agents/CLAUDE.md) and a [shared skill](agents/prompt-relay/SKILL.md) by default. It registers Codex tools and, when the Codex CLI is available, the reverse tool in the default Claude Code account. Downloading the repository or previewing the install leaves host settings untouched. Sign-ins and host approval prompts still apply.
 
+You can also [connect Gemini and Grok](docs/setup.md#gemini-and-grok-subscription-clients) as text reviewers in either host. Prompt Relay uses the installed Google Antigravity and Grok CLIs with their own sign-ins. Run `prompt-relay providers` to check availability without sending a question.
+
 ## A short round trip
 
 Codex calls `review_claude`. Claude Code calls `ask_codex`. Send just a prompt for an isolated, temporary question.
@@ -73,6 +75,8 @@ The second keeps the test local. The third recommends a review of the approved c
 | Codex needs a short independent answer | `review_claude` | Check the answer or reproduce the counterexample |
 | Explicit request to ask Claude | `ask_claude` | Check its answer independently |
 | Claude needs a short independent answer | `ask_codex` | Verify the proposed counterexample or test |
+| Two supplied accounts disagree | `ask_gemini` from either host | Each discrepancy against both texts |
+| A decision rests on one untested explanation | `ask_grok` from either host | A prediction that would distinguish alternatives |
 | Claude has an authorized video preview | `review-video --send` | Compare timed evidence to that exact cut, revise and recheck |
 
 See [worked examples](docs/routing.md) and the short instructions for [Codex](agents/AGENTS.md) and [Claude Code](agents/CLAUDE.md).

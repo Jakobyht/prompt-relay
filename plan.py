@@ -6,6 +6,12 @@ import json
 # Keep these machine-readable so a host can explain the choice without a second model.
 LOCAL = "Keep the work in this session."
 RULES = {
+    "reconcile": (
+        "ask_gemini",
+        {},
+        "Compare two supplied accounts. Check each difference against the text.",
+    ),
+    "challenge": ("ask_grok", {}, "Ask for a competing hypothesis. Test its prediction locally."),
     "routine": ("local", {}, "Handle small edits, calculations and simple facts locally."),
     "private": (
         "local",
@@ -80,6 +86,7 @@ def plan(
     local_only=False,
     auto=True,
     decisive_test=False,
+    providers=(),
 ):
     """Report one candidate action. A recommendation never authorizes or sends anything."""
 
@@ -106,6 +113,11 @@ def plan(
         )
     if not public:
         return result("local", "Only use self-contained public or invented material.")
+    if task in ("reconcile", "challenge"):
+        action, _, reason = RULES[task]
+        if not auto or action[4:] not in providers:
+            return result("local", "Subscription route disabled or unconfigured. " + LOCAL)
+        return result(action, reason)
     if origin == "claude":
         if auto and task in ("assist", "logic", "automation", "decision", "code"):
             return result("ask_codex", "Send one short question. Verify the inline answer locally.")
@@ -124,7 +136,7 @@ def plan(
     return result(action, reason, dict(params))
 
 
-def main(auto=True):
+def main(auto=True, providers=()):
     p = argparse.ArgumentParser(prog="prompt-relay plan", description=__doc__)
     p.add_argument("task", choices=TASKS)
     p.add_argument("--from", dest="origin", choices=("codex", "claude"), default="codex")
@@ -137,4 +149,4 @@ def main(auto=True):
     p.add_argument("--nested", action="store_true", help="Already a delegated worker")
     p.add_argument("--local-only", action="store_true", help="User opted out")
     p.add_argument("--decisive-test", action="store_true", help="A local check can settle it")
-    print(json.dumps(plan(**vars(p.parse_args()), auto=auto), indent=2))
+    print(json.dumps(plan(**vars(p.parse_args()), auto=auto, providers=providers), indent=2))
