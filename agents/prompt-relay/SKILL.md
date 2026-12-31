@@ -13,6 +13,10 @@ The active assistant owns the work. Choose a contribution that could change the 
 - Use only material allowed by both the sending instructions and the installed relay. If either limits text to public or invented material, use that limit. Never include credentials. Keep client material local unless the recipient, account, purpose and content are all authorized. Use a self-contained example when it preserves the question.
 - Prefer one temporary request. Only use a saved chat when continuity is needed and the entire history is appropriate. Start with `new_chat` and `context`, then resume with `chat`. When unsure, match the exact name, purpose and ready state using `list_chats` in Codex or `mcp__prompt_relay__list_chats` in Claude Code. Keep names and purposes non-sensitive.
 
+## When Grok or Gemini is leading
+
+Use the installed command from a shell with the user's usual approval rules. Run `~/.local/bin/prompt-relay doctor` to check configuration when uncertain. Use `~/.local/bin/prompt-relay consult --from grok codex` for one Codex test from Grok, or `~/.local/bin/prompt-relay consult --from gemini claude` for design criticism from Gemini. Replace the final name with the desired configured recipient. Grok can also ask Gemini to reconcile two accounts. Gemini can ask Grok to challenge a hypothesis. Never ask yourself. Pipe up to 1,600 characters of plain text through stdin, with no interpolation of the brief into shell commands. These calls use the subscription of the recipient. Skip saved chats, file creation and media in this mode. Stop on a missing tool or sign-in. Use the same sharing limits as the rest of this skill.
+
 ## Choose a contribution
 
 | Host and goal | Action | Local check |

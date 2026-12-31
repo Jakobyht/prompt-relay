@@ -2,6 +2,14 @@
 
 The [quick start](../README.md#install-on-macos) installs a single-user macOS CLI. The router expects Python 3.11 or newer. No daemon, package registry login or server deployment is required.
 
+## Agent-led setup
+
+See [the setup playbook](../AGENTS.md). `install.py` defaults to a preview. It selects `claude-opus-5-6` on a fresh install and preserves the existing Opus pin when omitted on an update. Pass `--opus-model` for a different supported exact ID. Model access requires a separate check.
+
+A configured [Grok CLI](https://docs.grok.com/build/features/project-rules) gets a separate `~/.grok/rules/prompt-relay.md` and `~/.grok/skills/prompt-relay/SKILL.md`. A configured [Antigravity CLI](https://antigravity.google/docs/learn/prompting/) gets those two files under `~/.gemini/config`. Existing rule files stay in place. These host integrations use the shell and respect normal command approval. They do not register an additional MCP server. `--no-agents` skips all host guidance. Remove only those two relay files per host when uninstalling. A delegated worker must never initiate another request.
+
+Run `~/.local/bin/prompt-relay doctor` after setup. It reports the standard user configuration, model-free account checks and the tools configured for each MCP host. Project policies, custom homes, trusted workspace settings and host permission prompts can further restrict availability. Confirm discovery in a fresh session. `~/.local/bin/prompt-relay plan code --from grok --public` is an offline route preview. `consult --from grok codex` would **send** one short public question from stdin. Select a different configured recipient with the last argument. Gemini uses `--from gemini`. An opt-out, missing target or self-call stops delivery.
+
 ## Executables and model IDs
 
 - Use a trusted native Claude Code installation. The installer examines the executable you provide, probes its supported flags and records its SHA-256 digest locally. Pinning detects subsequent changes and cannot establish the provenance of an arbitrary executable. The last macOS smoke test used Claude Code 2.1.345. Check support on your own build.
@@ -28,7 +36,7 @@ python3 -m venv "$HOME/.local/share/relay-venv"
 | `~/.codex/AGENTS.md` and Claude `CLAUDE.md` files | Managed instructions in both hosts and the three relay profiles. A nonempty global Codex AGENTS.override.md takes precedence |
 | `~/.agents/skills/prompt-relay/SKILL.md` | Shared routing skill for Codex |
 | `~/.claude/skills/prompt-relay/SKILL.md` | Claude Code routing skill, also installed under each relay profile |
-| `~/.claude.json` | When Codex is available, the Claude CLI adds the user-scoped reverse MCP registration |
+| `~/.claude.json` | When a recipient is configured, the Claude CLI adds the user-scoped reverse MCP registration |
 | `~/Downloads/Claude Projects` | Generated drafts, storyboards and video outputs |
 
 **Default installation changed in 3.5.** Review the preview before applying or updating. Instructions and registration are enabled by default. The older `--agents` and `--register` flags still work. Pass `--no-agents` to leave host instructions and the routing skill alone. Pass `--no-register` to leave both MCP registrations alone, or `--no-reverse` for the Claude Code side only. These options do not remove previously installed files. The existing pinned Blender notes remain part of the relay.
@@ -41,7 +49,7 @@ The installer refuses a different or disabled MCP registration. Existing approva
 
 ## Connect Claude Code to Codex
 
-The installer uses `claude mcp add` for the default Claude Code user when a Codex executable is found. It skips a matching registration and stops on a conflicting one. It leaves the host’s tool approvals intact. If registration fails or times out, the installer rolls back its managed files. The Claude CLI owns its user settings, so check the registration before trying again.
+The installer uses `claude mcp add` for the default Claude Code user when a Codex executable or another subscription client is found. It skips a matching registration and stops on a conflicting one. It leaves the host’s tool approvals intact. If registration fails or times out, the installer rolls back its managed files. The Claude CLI owns its user settings, so check the registration before trying again.
 
 After installation, sign in to Codex with ChatGPT. Check both tools in a trusted working directory.
 

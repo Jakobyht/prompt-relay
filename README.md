@@ -6,11 +6,21 @@ Prompt Relay connects **Codex and Claude Code** on one Mac. Give the other assis
 
 For example, Codex can ask Claude for a Blender shot plan, then build and check the scene locally. In the other direction, Claude can send an authorized cut to Codex for timed picture and sound notes before making the next edit.
 
+## Ask your agent to install it
+
+On a Mac, paste this into a local agent that can run commands and edit your user settings.
+
+> Install Prompt Relay from https://github.com/Jakobyht/prompt-relay on this Mac. Follow the setup instructions in AGENTS.md, preserve my existing settings and verify the installation.
+
+The agent previews the changes, adds the routing instructions and skills, connects the supported tools and checks what still needs sign-in. Open new sessions when it finishes. You complete personal sign-ins yourself. This requires Python 3.11+ and Claude Code. Each additional route requires its native CLI and an eligible subscription. No keys or paid test prompts are needed to install. Cloning the repository alone changes no settings.
+
+Codex and Claude Code use MCP tools. Grok and Gemini can also initiate one text review through the installed command when their clients support shell commands. Run `~/.local/bin/prompt-relay doctor` to inspect the setup without prompting models. The public version accepts public or invented briefs. Keep client work local.
+
 ## Collaboration is built into setup
 
 Ask Codex for an educational animation and it can request a timed storyboard from Opus before building the scene. Ask Claude Code to resolve a difficult design choice and it can ask Codex for a test. You can describe the work in your own words. Routine edits and decisive checks stay local.
 
-The [installer](#install-on-macos) adds [Codex instructions](agents/AGENTS.md), [Claude Code instructions](agents/CLAUDE.md) and a [shared skill](agents/prompt-relay/SKILL.md) by default. It registers Codex tools and, when the Codex CLI is available, the reverse tool in the default Claude Code account. Downloading the repository or previewing the install leaves host settings untouched. Sign-ins and host approval prompts still apply.
+The [installer](#install-on-macos) adds [Codex instructions](agents/AGENTS.md), [Claude Code instructions](agents/CLAUDE.md) and a [shared skill](agents/prompt-relay/SKILL.md) by default. It registers Codex tools and, when a recipient CLI is available, the reverse tools in the default Claude Code account. Downloading the repository or previewing the install leaves host settings untouched. Sign-ins and host approval prompts still apply.
 
 You can also [connect Gemini and Grok](docs/setup.md#gemini-and-grok-subscription-clients) as text reviewers in either host. Prompt Relay uses the installed Google Antigravity and Grok CLIs with their own sign-ins. Run `prompt-relay providers` to check availability without sending a question.
 
@@ -86,7 +96,7 @@ See [worked examples](docs/routing.md) and the short instructions for [Codex](ag
 Use your own trusted native [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) and a compatible personal subscription. The optional reverse routes require the [Codex CLI](https://developers.openai.com/codex/cli/) signed in with ChatGPT. Install only where your account and organization rules permit these uses. Model calls consume quota and can incur costs. Verify billing and disable extra usage before connecting.
 
 1. Clone the repository and inspect `install.py`. Use a user-controlled Python 3.11+ interpreter. For video, install FFmpeg with FFprobe and a Python environment containing Pillow. The 2D renderer uses macOS fonts and optionally the system voice.
-2. Choose the exact Opus model ID your Claude CLI and account support. The relay checks the responding ID. An alias that resolves to a different ID will fail verification. The installer checks required flags and pins the local executable. It never downloads another CLI.
+2. Fresh installs request `claude-opus-5-6` by default. Choose the exact Opus model ID your Claude CLI and account support. The relay checks the responding ID. An alias that resolves to a different ID will fail verification. The installer checks required flags and pins the local executable. It never downloads another CLI.
 3. Preview the changes, check the paths, then apply them. Use `--codex /absolute/path` if Codex is outside PATH. To manage host settings yourself, use `--no-agents` to skip instructions and skills, `--no-register` to skip both tool registrations, or `--no-reverse` to skip just the Claude Code registration. Use the same options for preview and apply. These switches leave existing settings in place.
 
 ```sh
@@ -120,6 +130,8 @@ Named sessions persist in the provider CLI's local history. On resume that CLI c
 
 An authorized Codex text check sends its brief to OpenAI. An authorized video review sends the question, sampled frames and audio from the selected interval. Use `review-video --prepare` for a local preview. The editor keeps ownership of the source. Never upload private recordings, account state or logs as examples.
 
+A Gemini or Grok text question goes to the selected native client. Its service receives the brief and CLI context. The client can save history and use quota. Run `doctor` to check registration and account status without sending a question.
+
 The router checks identity and reported usage limits, and stops on uncertain delivery. Reports can be stale or missing. No automatic retry follows a failed send. See [the data boundary and limitations](SECURITY.md).
 
 ## Development
@@ -129,6 +141,7 @@ Run the offline suites from the checkout. The media suite requires FFmpeg and FF
 ```sh
 python3 -IS -B test_relay.py
 python3 -IS -B test_integration.py
+python3 -IS -B test_subscriptions.py
 python3 -IS -B test_video_review.py
 ```
 

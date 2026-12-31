@@ -467,6 +467,65 @@ class InstallTests(unittest.TestCase):
             self.install(apply=True)
         self.assertEqual(skill.read_text(), "custom instructions")
 
+    def test_four_hosts_preserve_existing_instructions_and_skills(self):
+        self.runtime["subscriptions"] = {"gemini": {}, "grok": {}}
+        paths = (
+            self.agents,
+            self.home / ".claude/CLAUDE.md",
+            self.home / ".grok/AGENTS.md",
+            self.home / ".gemini/GEMINI.md",
+            self.home / ".grok/skills/existing/SKILL.md",
+            self.home / ".gemini/config/rules/team.md",
+        )
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"Custom rules\r\n")
+        preview = self.install(reverse=False)
+        self.assertTrue(all(path.read_bytes() == b"Custom rules\r\n" for path in paths))
+        self.assertEqual(preview, self.install(reverse=False, apply=True))
+        self.assertFalse(self.install(reverse=False, apply=True))
+        for path in paths[:2]:
+            self.assertTrue(path.read_bytes().startswith(b"Custom rules\r\n"))
+            self.assertEqual(path.read_text().count(installer.BEGIN), 1)
+        for path in paths[2:]:
+            self.assertEqual(path.read_bytes(), b"Custom rules\r\n")
+        for folder in (self.home / ".grok", self.home / ".gemini/config"):
+            self.assertIn("prompt-relay consult", (folder / "rules/prompt-relay.md").read_text())
+            self.assertTrue((folder / "skills/prompt-relay/SKILL.md").is_file())
+        custom = self.home / ".grok/rules/prompt-relay.md"
+        custom.write_text("Personal rule")
+        with self.assertRaises(ValueError):
+            self.install(reverse=False, apply=True)
+        self.assertEqual(custom.read_text(), "Personal rule")
+
+    def test_doctor_checks_existing_registration_without_a_prompt(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        self.runtime["subscriptions"] = {"gemini": {}, "grok": {}}
+        self.runtime["codex"] = "mock"
+        self.install(reverse=False, apply=True)
+        ctx = SimpleNamespace(
+            home=self.home,
+            config=self.runtime,
+            status=Mock(return_value={}),
+            policy=lambda: {"auto_enabled": True},
+            dispatch=Mock(return_value={"tools": [{"name": "ask_grok"}]}),
+            codex=Mock(),
+            run=Mock(return_value={"next_profile": None}),
+            stop=relay.Stop,
+        )
+        report = module("doctor").report(ctx)
+        self.assertFalse(report["live_replies_tested"])
+        for host in ("codex", "claude", "grok", "gemini"):
+            self.assertTrue(report["hosts"][host]["instructions"])
+            self.assertTrue(report["hosts"][host]["skill"])
+        self.assertEqual(report["hosts"]["codex"]["configured_tools"], ["ask_grok"])
+        self.assertFalse(report["hosts"]["claude"]["registered"])
+        ctx.codex.query.assert_called_once_with(None)
+        ctx.run.assert_called_once_with("claude_status", {})
+        self.assertTrue(all(c.args[0] == "tools/list" for c in ctx.dispatch.call_args_list))
+
     def test_default_both_directions(self):
         config = self.home / ".claude.json"
         self.runtime["codex"] = "fake-codex"

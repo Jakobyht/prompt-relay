@@ -18,6 +18,7 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
 MODULES = (
+    "doctor.py",
     "subscriptions.py",
     "production.py",
     "motion.py",
@@ -321,7 +322,20 @@ def install(
             edit(folder / "CLAUDE.md", lambda old: agent_block(old, claude_text))
             add(folder / "skills/prompt-relay/SKILL.md", skill)
 
-    connect = register and reverse and runtime.get("codex") and needs_reverse(home)
+        for provider, folder in (("grok", home / ".grok"), ("gemini", home / ".gemini/config")):
+            if provider in runtime.get("subscriptions", {}):
+                add(
+                    folder / "rules/prompt-relay.md",
+                    (SOURCE / "agents" / (provider + ".md")).read_bytes(),
+                )
+                add(folder / "skills/prompt-relay/SKILL.md", skill)
+
+    connect = (
+        register
+        and reverse
+        and (runtime.get("codex") or runtime.get("subscriptions"))
+        and needs_reverse(home)
+    )
     planned = [c[0] for c in changes]
     if connect:
         planned.append(home / ".claude.json")
@@ -406,8 +420,7 @@ def main():
     p.add_argument(
         "--opus-model",
         type=model_id,
-        required=True,
-        help="Exact Claude model ID reported by the CLI",
+        help="Exact Claude model ID. Fresh install default is claude-opus-5-6",
     )
     p.add_argument(
         "--fable-model", type=model_id, help="Optional second model ID for exceptional checks"
@@ -453,8 +466,21 @@ def main():
     if sys.platform != "darwin" or os.getuid() == 0:
         p.error("Install on macOS as your own user.")
     home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    claude = executable(args.claude)
-    codex = args.codex or shutil.which("codex")
+    existing = current(home / ".local/share/prompt-relay/runtime.json")
+    previous = json.loads(existing) if existing else {}
+    if not args.opus_model:
+        args.opus_model = previous.get("models", {}).get("opus", "claude-opus-5-6")
+    print(f"Requested Opus ID {args.opus_model}. Verify model access separately.")
+
+    def discover(name):
+        return shutil.which(name) or (
+            str(home / ".local/bin" / name) if (home / ".local/bin" / name).is_file() else None
+        )
+
+    claude = executable(
+        (discover("claude") or "claude") if args.claude == "claude" else args.claude
+    )
+    codex = args.codex or discover("codex")
     runtime = {
         "claude": str(claude),
         "sha256": check_claude(claude),
@@ -508,14 +534,16 @@ def main():
         print("Host guidance unchanged.")
     if not args.register:
         print("Both MCP registrations unchanged.")
-    elif args.no_reverse or not codex:
+    elif args.no_reverse or not (codex or runtime.get("subscriptions")):
         print("Claude Code reverse registration skipped. See docs/setup.md.")
     else:
         print(
             "Includes Claude Code user registration via claude mcp add. Approval settings preserved."
         )
     if args.apply:
-        print("Finish account setup and open fresh sessions in both hosts. See docs/setup.md.")
+        print(
+            "Check ~/.local/bin/prompt-relay doctor. Finish personal sign-ins and start fresh sessions."
+        )
 
 
 if __name__ == "__main__":

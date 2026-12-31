@@ -31,7 +31,7 @@ SLOTS = ("a", "b", "c")
 MAX_PROMPT = 24000
 MAX_REVIEW = 1600
 MAX_ADVICE = 1800
-VERSION = "3.6.0"
+VERSION = "3.7.0"
 SKILLS = ("auto", "cinematic-blender", "none")
 # Only these reviewed, public Blender notes may enter the worker context.
 BLENDER_DIGEST = "8e004ca67c455b32ca03c09351d1d85e44eae3dcf5b8eafa82dedfe150999c4c"
@@ -1200,6 +1200,22 @@ def subscription_call(provider, args):
             raise Stop(str(exc)) from None
 
 
+def consult(origin, target, prompt):
+    """CLI for the two hosts without a dedicated MCP endpoint."""
+    if origin not in NATIVE or origin == target or not policy()["auto_enabled"]:
+        raise Stop("Host unavailable, self-call or automatic handoffs disabled. No prompt sent.")
+    if not isinstance(prompt, str) or not 1 <= len(prompt) <= 1600:
+        raise Stop("Provide one question of up to 1,600 characters. No prompt sent.")
+    args = {"prompt": prompt}
+    if target == "codex" and CONFIG.get("codex"):
+        return reverse_call("ask_codex", args)
+    if target == "claude":
+        return run("review_claude", {**args, "model": "opus"})
+    if target in subscriptions.CLIENTS:
+        return subscription_call(target, args)
+    raise Stop("Target unavailable. No prompt sent.")
+
+
 def dispatch(method, params, *, reverse=False):
     if method == "initialize":
         requested = params.get("protocolVersion")
@@ -1235,7 +1251,8 @@ def dispatch(method, params, *, reverse=False):
         if extra:
             extra.extend(subscriptions.tools(NATIVE, BRIEF_LIMIT, NATIVE_SCOPE))
         if reverse:
-            return {"tools": [CODEX_TOOL, *extra] if extra else []}
+            codex = [CODEX_TOOL, chats.LIST_TOOL] if CONFIG.get("codex", True) else []
+            return {"tools": codex + extra[1:] if extra else []}
         return {
             "tools": [
                 t
@@ -1247,6 +1264,12 @@ def dispatch(method, params, *, reverse=False):
         }
     if method == "tools/call":
         try:
+            if (
+                reverse
+                and CONFIG.get("codex", True) is None
+                and params.get("name") in ("ask_codex", "list_chats")
+            ):
+                raise Stop("Codex is not configured. No prompt sent.")
             handler = reverse_call if reverse else run
             if params.get("name") in ("ask_gemini", "ask_grok"):
                 value = subscription_call(params["name"][4:], params.get("arguments"))
@@ -1454,7 +1477,10 @@ def main():
     if sys.argv[1:2] == ["plan"]:
         module = local_module("plan")
         sys.argv.pop(1)
-        module.main(auto=policy()["auto_enabled"], providers=tuple(NATIVE))
+        module.main(
+            auto=policy()["auto_enabled"],
+            providers=tuple(NATIVE) + (("codex",) if CONFIG.get("codex") else ()),
+        )
         return
     if sys.argv[1:2] == ["ask-codex"]:
         checker = Path(__file__).resolve().with_name("ask_codex.py")
@@ -1539,11 +1565,36 @@ def main():
     sub.add_parser(
         "render", help="render an edited local storyboard without calling Claude"
     ).add_argument("storyboard", type=Path)
+    sub.add_parser(
+        "doctor", help="Check routing, host instructions and logins without prompting models"
+    )
+    consult_cli = sub.add_parser("consult", help="One short text review for Grok or Gemini hosts")
+    consult_cli.add_argument("--from", dest="origin", required=True, choices=("grok", "gemini"))
+    consult_cli.add_argument("target", choices=("claude", "codex", "grok", "gemini"))
     sub.add_parser("providers", help="Check subscription CLI logins without sending a prompt")
     for provider in subscriptions.CLIENTS:
         sub.add_parser("ask-" + provider, help="Send one permitted text prompt from stdin")
     args = parser.parse_args()
-    if args.cmd == "providers":
+    if args.cmd == "doctor":
+        import types
+
+        context = types.SimpleNamespace(
+            home=HOME,
+            config=CONFIG,
+            policy=policy,
+            dispatch=dispatch,
+            run=run,
+            stop=Stop,
+            status=subscriptions.status,
+            codex=local_module("ask_codex"),
+        )
+        print(json.dumps(local_module("doctor").report(context), indent=2))
+    elif args.cmd == "consult":
+        if sys.stdin.isatty():
+            raise Stop("Pipe one short question on stdin.")
+        value = consult(args.origin, args.target, sys.stdin.read(1601))
+        print(json.dumps(value, ensure_ascii=False))
+    elif args.cmd == "providers":
         print(json.dumps(subscriptions.status(NATIVE), indent=2))
     elif args.cmd in ("ask-gemini", "ask-grok"):
         if sys.stdin.isatty():

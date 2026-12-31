@@ -182,6 +182,54 @@ class SubscriptionTests(unittest.TestCase):
                     self.assertTrue(reply["isError"])
                     request.assert_not_called()
 
+    def test_command_hosts_and_all_destinations(self):
+        with (
+            patch.dict(relay.CONFIG, {"codex": "fixture"}),
+            patch.object(relay, "reverse_call") as codex,
+            patch.object(relay, "run") as claude,
+        ):
+            for origin, target in (("gemini", "grok"), ("grok", "gemini")):
+                self.assertEqual(relay.consult(origin, target, PROMPT)["answer"], "A day.")
+                relay.consult(origin, "codex", PROMPT)
+                codex.assert_called_with("ask_codex", {"prompt": PROMPT})
+                relay.consult(origin, "claude", PROMPT)
+                claude.assert_called_with("review_claude", {"prompt": PROMPT, "model": "opus"})
+                with self.assertRaises(relay.Stop):
+                    relay.consult(origin, origin, PROMPT)
+                with self.assertRaises(relay.Stop):
+                    relay.consult(origin, target, "x" * 1601)
+            (relay.ROOT / "manual-only").touch()
+            with self.assertRaises(relay.Stop):
+                relay.consult("gemini", "codex", PROMPT)
+            self.assertEqual(codex.call_count, 2)
+            self.assertEqual(claude.call_count, 2)
+            self.assertEqual(self.sent, ["grok", "agy"])
+
+    def test_command_host_plans(self):
+        for origin, task, target in (
+            ("gemini", "challenge", "grok"),
+            ("grok", "reconcile", "gemini"),
+            ("gemini", "code", "codex"),
+            ("grok", "decision", "claude"),
+        ):
+            options = {"origin": origin, "providers": ("gemini", "grok", "codex"), "public": True}
+            self.assertEqual(
+                plan.plan(task, **options)["action"], f"consult --from {origin} {target}"
+            )
+            for flags in (
+                {"auto": False},
+                {"nested": True},
+                {"local_only": True},
+                {"decisive_test": True},
+                {"public": False},
+                {"providers": ()},
+            ):
+                self.assertEqual(plan.plan(task, **(options | flags))["action"], "local")
+        self.assertEqual(
+            plan.plan("challenge", origin="grok", providers=("grok",), public=True)["action"],
+            "local",
+        )
+
     def test_planner(self):
         for task, provider in (("challenge", "grok"), ("reconcile", "gemini")):
             for origin in ("codex", "claude"):

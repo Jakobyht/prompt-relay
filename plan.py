@@ -93,7 +93,7 @@ def plan(
     def result(action, reason, params=None):
         return {"action": action, "arguments": params or {}, "reason": reason, "sent": False}
 
-    if task not in TASKS or origin not in ("codex", "claude"):
+    if task not in TASKS or origin not in ("codex", "claude", "grok", "gemini"):
         raise ValueError("Unsupported task or origin")
     if nested or local_only:
         return result("local", "No chains or opt-out overrides. " + LOCAL)
@@ -113,6 +113,23 @@ def plan(
         )
     if not public:
         return result("local", "Only use self-contained public or invented material.")
+    if origin in ("grok", "gemini"):
+        target = {
+            "reconcile": "gemini",
+            "challenge": "grok",
+            "decision": "claude",
+            "logic": "claude",
+            "code": "codex",
+            "automation": "codex",
+            "assist": "codex",
+        }.get(task)
+        if not auto or origin not in providers or target is None or target == origin:
+            return result("local", LOCAL)
+        if target != "claude" and target not in providers:
+            return result("local", LOCAL)
+        return result(
+            f"consult --from {origin} {target}", "One short independent check. Verify locally."
+        )
     if task in ("reconcile", "challenge"):
         action, _, reason = RULES[task]
         if not auto or action[4:] not in providers:
@@ -139,7 +156,9 @@ def plan(
 def main(auto=True, providers=()):
     p = argparse.ArgumentParser(prog="prompt-relay plan", description=__doc__)
     p.add_argument("task", choices=TASKS)
-    p.add_argument("--from", dest="origin", choices=("codex", "claude"), default="codex")
+    p.add_argument(
+        "--from", dest="origin", choices=("codex", "claude", "grok", "gemini"), default="codex"
+    )
     p.add_argument("--public", action="store_true", help="The isolated brief is public or invented")
     p.add_argument(
         "--approved",
